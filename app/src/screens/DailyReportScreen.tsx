@@ -12,7 +12,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
-import storage from '../services/storage';
+import storage, { toLocalDateString } from '../services/storage';
 import { DailyReportEntry, DailyAction, ReportsHistory } from '../models/types';
 
 type TabType = 'current' | 'history';
@@ -20,7 +20,7 @@ type TabType = 'current' | 'history';
 export default function DailyReportScreen() {
   const { t, i18n } = useTranslation();
   const insets = useSafeAreaInsets();
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = toLocalDateString();
   const [activeTab, setActiveTab] = useState<TabType>('current');
   const [startDate, setStartDate] = useState(todayStr);
   const [endDate, setEndDate] = useState(todayStr);
@@ -58,15 +58,20 @@ export default function DailyReportScreen() {
   const loadPeriodReport = async (start: string, end: string) => {
     try {
       const dates: string[] = [];
-      const curr = new Date(start);
-      const last = new Date(end);
+      // Разбираем YYYY-MM-DD как локальную дату (new Date('YYYY-MM-DD') трактует строку как UTC)
+      const parseLocal = (str: string) => {
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str.trim());
+        return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(NaN);
+      };
+      const curr = parseLocal(start);
+      const last = parseLocal(end);
 
       if (isNaN(curr.getTime()) || isNaN(last.getTime()) || curr > last) {
         dates.push(start);
       } else {
         const temp = new Date(curr);
         while (temp <= last) {
-          dates.push(temp.toISOString().split('T')[0]);
+          dates.push(toLocalDateString(temp));
           temp.setDate(temp.getDate() + 1);
         }
       }
@@ -239,8 +244,8 @@ export default function DailyReportScreen() {
               const actionId = action.id ? String(action.id) : (action.timestamp || '');
               console.log('[DailyReportScreen] Deleting daily action with actionId:', actionId);
               const actionDate = action.timestamp 
-                ? new Date(action.timestamp).toISOString().split('T')[0]
-                : new Date().toISOString().split('T')[0];
+                ? toLocalDateString(new Date(action.timestamp))
+                : toLocalDateString();
               const pName = printerName && printerName !== 'Не указан' ? printerName : (action.printerName || 'Не указан');
 
               await storage.deleteDailyAction(actionDate, pName, actionId);

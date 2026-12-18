@@ -1,3 +1,4 @@
+import './src/utils/productionConsole';
 import { registerRootComponent } from 'expo';
 
 import App from './App';

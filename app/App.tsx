@@ -1,6 +1,6 @@
-import './src/i18n';
-import React, { useEffect, useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, Platform, AppState } from 'react-native';
+import i18n from './src/i18n';
+import React, { useEffect, useRef, useState } from 'react';
+import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, Platform, AppState, BackHandler } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -37,9 +37,48 @@ function MainApp() {
   const [initializing, setInitializing] = useState<boolean>(true);
   const [authScreen, setAuthScreen] = useState<'login' | 'forgotPassword'>('login');
 
+  // История переходов между вкладками — для системной кнопки «Назад» на Android
+  const historyRef = useRef<ScreenName[]>([]);
+
   const navigate = (screen: ScreenName, params?: any) => {
+    if (screen !== navigation.screen) {
+      historyRef.current = [...historyRef.current, navigation.screen].slice(-20);
+    }
     setNavigation({ screen, params });
   };
+
+  // Обработчик «Назад» пересоздаётся на каждом рендере, чтобы видеть актуальное состояние
+  const backActionRef = useRef<() => boolean>(() => false);
+  backActionRef.current = () => {
+    // Экран восстановления пароля → возврат ко входу
+    if (!user || !isSessionActive) {
+      if (authScreen === 'forgotPassword') {
+        setAuthScreen('login');
+        return true;
+      }
+      return false;
+    }
+    if (!workspaceId || !hasSeenOnboarding) {
+      return false;
+    }
+    // Возврат на предыдущую вкладку (без параметров, чтобы не открывать карточку повторно)
+    const previous = historyRef.current.pop();
+    if (previous) {
+      setNavigation({ screen: previous });
+      return true;
+    }
+    if (navigation.screen !== 'Dashboard') {
+      setNavigation({ screen: 'Dashboard' });
+      return true;
+    }
+    // На главном экране без истории — стандартное поведение (выход из приложения)
+    return false;
+  };
+
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => backActionRef.current());
+    return () => subscription.remove();
+  }, []);
 
   useEffect(() => {
     if (Platform.OS === 'android') {
@@ -91,6 +130,7 @@ function MainApp() {
   };
 
   const handleWorkspaceSet = async (id: string | null) => {
+    historyRef.current = [];
     setStorageWorkspaceId(id);
     setWorkspaceId(id);
     if (id) {
@@ -133,7 +173,7 @@ function MainApp() {
       <SafeAreaProvider>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color="#007AFF" />
-          <Text style={styles.loadingText}>Загрузка...</Text>
+          <Text style={styles.loadingText}>{i18n.t('common.loading')}</Text>
         </View>
       </SafeAreaProvider>
     );

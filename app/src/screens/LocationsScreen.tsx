@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
+import { useAndroidBack } from '../utils/useAndroidBack';
 import storage, { LocationItem } from '../services/storage';
 import { Ionicons } from '@expo/vector-icons';
 import { Part } from '../models/types';
@@ -89,10 +90,12 @@ export default function LocationsScreen() {
       const doDelete = async () => {
         try {
           // Перечитываем актуальные данные (замыкание могло захватить устаревшие)
-          const [freshParts, freshPrinters] = await Promise.all([
+          const [freshParts, activePrinters, archivedPrinters] = await Promise.all([
             storage.getParts(),
             storage.getPrinters(),
+            storage.getArchivedPrinters(),
           ]);
+          const freshPrinters = [...activePrinters, ...archivedPrinters];
 
           // Каскадно обнуляем location у деталей
           const partsToUnlink = freshParts.filter(part =>
@@ -100,7 +103,8 @@ export default function LocationsScreen() {
             part.location?.room === location.room
           );
           for (const part of partsToUnlink) {
-            await storage.updatePart(part.id, { location: undefined });
+            // undefined не сохраняется в Firestore, поэтому ставим то же значение, что и при сохранении детали без помещения
+            await storage.updatePart(part.id, { location: { building: 'Не указан', room: 'Не указан' } });
           }
 
           // Каскадно обнуляем location у принтеров
@@ -109,7 +113,8 @@ export default function LocationsScreen() {
             printer.location?.room === location.room
           );
           for (const printer of printersToUnlink) {
-            await storage.updatePrinter(printer.id, { location: undefined });
+            // null явно очищает поле в Firestore (undefined отбрасывается при сохранении)
+            await storage.updatePrinter(printer.id, { location: null as any });
           }
 
           // Удаляем само помещение
@@ -120,7 +125,7 @@ export default function LocationsScreen() {
           await loadLocations();
         } catch (error) {
           console.error('Ошибка удаления помещения:', error);
-          Alert.alert(t('common.error'), 'Не удалось удалить помещение');
+          Alert.alert(t('common.error'), t('locations.deleteError'));
         }
       };
 
@@ -138,7 +143,7 @@ export default function LocationsScreen() {
       }
     } catch (error) {
       console.error('Ошибка при проверке помещения:', error);
-      Alert.alert(t('common.error'), 'Не удалось проверить использование помещения');
+      Alert.alert(t('common.error'), t('locations.checkUsageError'));
     }
   };
 
@@ -168,6 +173,21 @@ export default function LocationsScreen() {
         
         for (const part of partsToUpdate) {
           await storage.updatePart(part.id, { 
+            location: { ...part.location, building: building.trim(), room: room.trim() }
+          });
+        }
+
+        // Принтеры (включая архивные) тоже переносим на новое название помещения
+        const [activePrinters, archivedPrinters] = await Promise.all([
+          storage.getPrinters(),
+          storage.getArchivedPrinters(),
+        ]);
+        const printersToUpdate = [...activePrinters, ...archivedPrinters].filter(printer =>
+          printer.location?.building === editingLocation.building &&
+          printer.location?.room === editingLocation.room
+        );
+        for (const printer of printersToUpdate) {
+          await storage.updatePrinter(printer.id, {
             location: { building: building.trim(), room: room.trim() }
           });
         }
@@ -185,7 +205,7 @@ export default function LocationsScreen() {
       resetForm();
     } catch (error) {
       console.error('Ошибка сохранения помещения:', error);
-      Alert.alert(t('common.error'), 'Не удалось сохранить помещение');
+      Alert.alert(t('common.error'), t('locations.saveError'));
     }
   };
 
@@ -193,6 +213,9 @@ export default function LocationsScreen() {
     setMode('list');
     resetForm();
   };
+
+  // Системная кнопка «Назад» на Android закрывает форму добавления/редактирования и возвращает к списку
+  useAndroidBack(mode !== 'list', handleCancel);
 
   // Filter locations by search query
   const filteredLocations = locations.filter(location =>

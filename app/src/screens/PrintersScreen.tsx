@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -17,6 +17,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
+import { useAndroidBack } from '../utils/useAndroidBack';
 import storage from '../services/storage';
 import { Ionicons } from '@expo/vector-icons';
 import { ensureImmersiveMode } from '../utils/useImmersiveMode';
@@ -145,10 +146,14 @@ export default function PrintersScreen({ initialPrinterId }: { initialPrinterId?
     return total;
   };
 
+  // Открываем карточку, переданную с главного экрана, только один раз —
+  // иначе каждое обновление списка заново открывало форму и сбрасывало введённые данные
+  const openedInitialIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (initialPrinterId && printers.length > 0) {
+    if (initialPrinterId && printers.length > 0 && openedInitialIdRef.current !== initialPrinterId) {
       const printer = printers.find(p => p.id === initialPrinterId);
       if (printer) {
+        openedInitialIdRef.current = initialPrinterId;
         handleEditPrinter(printer);
       }
     }
@@ -284,7 +289,8 @@ export default function PrintersScreen({ initialPrinterId }: { initialPrinterId?
         macAddress: macAddress.trim() || '',
         ipAddress: ipAddress.trim() || '',
         isClosedNetwork,
-        ...(selectedLocation ? { location: { building: selectedLocation.building, room: selectedLocation.room } } : {}),
+        // null явно очищает помещение при редактировании (undefined в Firestore не сохраняется)
+        location: selectedLocation ? { building: selectedLocation.building, room: selectedLocation.room } : (null as any),
       };
 
       if (mode === 'add') {
@@ -306,6 +312,9 @@ export default function PrintersScreen({ initialPrinterId }: { initialPrinterId?
     setMode('list');
     resetPrinterForm();
   };
+
+  // Системная кнопка «Назад» на Android закрывает форму добавления/редактирования и возвращает к списку
+  useAndroidBack(mode !== 'list', handleCancel);
 
   const handleOpenModelPicker = () => {
     Keyboard.dismiss();

@@ -120,7 +120,8 @@
     "notSpecified": "Not specified",
     "done": "Done",
     "saving": "Saving...",
-    "pcs": "pcs."
+    "pcs": "pcs.",
+    "warning": "Warning"
   },
   "brandSelector": {
     "defaultLabel": "Brand *",
@@ -164,7 +165,8 @@
     "dbRestored": "Database successfully restored. Please restart the app.",
     "leaveWorkspaceError": "Failed to leave workshop.",
     "exportDbError": "Failed to export database.",
-    "importDbError": "Failed to import database."
+    "importDbError": "Failed to import database.",
+    "exportDialogTitle": "Export database"
   },
   "printers": {
     "title": "Printers",
@@ -280,7 +282,8 @@
     "selectCompatibleModelsTitle": "Select models ({{brand}})",
     "selectCompatibleModelsDefault": "Select compatible models",
     "selectBrandFirstHelp": "Please select a brand in the form first.",
-    "noModelsForBrand": "No models available for brand \"{{brand}}\""
+    "noModelsForBrand": "No models available for brand \"{{brand}}\"",
+    "noBuilding": "No building"
   },
   "kb": {
     "title": "Knowledge Base",
@@ -349,7 +352,10 @@
     "enterRoomError": "Please enter a room number",
     "addSuccess": "Location added. You can link parts to it in Warehouse.",
     "updateSuccess": "Location updated. All parts in this location have been updated.",
-    "noBuilding": "No building"
+    "noBuilding": "No building",
+    "deleteError": "Failed to delete location",
+    "checkUsageError": "Failed to check location usage",
+    "saveError": "Failed to save location"
   },
   "dailyReport": {
     "title": "Daily Report",

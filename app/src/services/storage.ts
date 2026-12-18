@@ -3,6 +3,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
 import { db } from '../firebase';
+import i18n from '../i18n';
 import {
   collection,
   doc,
@@ -154,6 +155,21 @@ const sanitizeData = <T extends Record<string, any>>(obj: T): T => {
 
 const generateId = () => {
   return Date.now().toString() + '_' + Math.floor(Math.random() * 1000000).toString();
+};
+
+/** Локальная дата устройства в формате YYYY-MM-DD (а не UTC). */
+export const toLocalDateString = (date: Date = new Date()): string => {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
+/** Точное совпадение текста без учёта регистра и пробелов по краям; пустые строки не совпадают. */
+const isSameText = (a?: string, b?: string): boolean => {
+  const x = (a || '').trim().toLowerCase();
+  const y = (b || '').trim().toLowerCase();
+  return x.length > 0 && x === y;
 };
 
 class StorageService {
@@ -599,7 +615,7 @@ class StorageService {
     actionType: DailyAction['actionType'],
     description?: string
   ): Promise<DailyReport> {
-    const today = new Date().toISOString().split('T')[0];
+    const today = toLocalDateString();
     const existing = await this.getDailyReportByDate(today);
 
     const partDisplayName = (part && part.id && (part.partNumber || part.description) && quantity > 0)
@@ -644,7 +660,7 @@ class StorageService {
   }
 
   async getDailyReportGroupedByPrinter(date?: string): Promise<Map<string, DailyReportEntry[]>> {
-    const targetDate = date || new Date().toISOString().split('T')[0];
+    const targetDate = date || toLocalDateString();
     const report = await this.getDailyReportByDate(targetDate);
     const printerLogs = await this.getPrinterLogs();
     const printersList = await this.getPrinters();
@@ -661,7 +677,11 @@ class StorageService {
     }
 
     // 2. Из истории принтеров (PrinterLog за указанную дату)
-    const targetDateLogs = printerLogs.filter(log => log.date && log.date.startsWith(targetDate));
+    const targetDateLogs = printerLogs.filter(log => {
+      if (!log.date) return false;
+      const d = new Date(log.date);
+      return isNaN(d.getTime()) ? log.date.startsWith(targetDate) : toLocalDateString(d) === targetDate;
+    });
     for (const log of targetDateLogs) {
       const printer = printersList.find(p => p.id === log.printerId);
       const printerName = printer ? printer.name : 'Не указан';
@@ -899,10 +919,9 @@ class StorageService {
             if (foundAction) {
               try {
                 const notesList = await this.getNotes();
-                const targetNote = notesList.find(n =>
-                  (foundAction!.noteId && n.id === foundAction!.noteId) ||
-                  (n.completed && foundAction!.description && n.title.trim().toLowerCase() === foundAction!.description.trim().toLowerCase())
-                );
+                const targetNote = foundAction.noteId
+                  ? notesList.find(n => n.id === foundAction!.noteId)
+                  : notesList.find(n => n.completed && isSameText(n.title, foundAction!.description));
                 if (targetNote) {
                   const hasOtherActionsForNote = report.entries.some(e =>
                     e.actions.some(a => a.noteId && a.noteId === targetNote.id)
@@ -1039,10 +1058,9 @@ class StorageService {
           // Полное удаление лога: сброс статуса связанной задачи в false
           try {
             const notesList = await this.getNotes();
-            const targetNote = notesList.find(n =>
-              (targetLog.noteId && n.id === targetLog.noteId) ||
-              (n.completed && targetLog.description && n.title.trim().toLowerCase() === targetLog.description.trim().toLowerCase())
-            );
+            const targetNote = targetLog.noteId
+              ? notesList.find(n => n.id === targetLog.noteId)
+              : notesList.find(n => n.completed && isSameText(n.title, targetLog.description));
             if (targetNote) {
               console.log(`[storage.ts:deleteDailyAction] Resetting task ${targetNote.id} ("${targetNote.title}") to completed=false`);
               await this._updateNoteLocal(targetNote.id, { completed: false });
@@ -1087,9 +1105,11 @@ class StorageService {
         // 2. Ищем и удаляем соответствующую запись в PrinterLog
         console.log('[storage.ts:cancelNoteCompletion] Searching PrinterLog for matching entry...');
         const allLogs = await this.getPrinterLogs();
-        const matchingLog = allLogs.find(
-          l => (l.noteId && l.noteId === noteId) || (l.description && (l.description === noteTitle || l.description.includes(noteTitle)))
-        );
+        // Сначала ищем строго по noteId. По названию — только среди старых записей без noteId и только точное совпадение,
+        // чтобы не удалить чужую запись, в описании которой просто встречается название задачи.
+        const matchingLog =
+          allLogs.find(l => l.noteId === noteId) ||
+          allLogs.find(l => !l.noteId && isSameText(l.description, noteTitle));
 
         let partsRestocked = false;
         if (matchingLog) {
@@ -1140,10 +1160,9 @@ class StorageService {
             const entry = report.entries[eIdx];
             for (let aIdx = entry.actions.length - 1; aIdx >= 0; aIdx--) {
               const a = entry.actions[aIdx];
-              const isMatch =
-                (a.noteId && a.noteId === noteId) ||
-                (a.description && (a.description === noteTitle || a.description.includes(noteTitle))) ||
-                a.actionType === noteTitle;
+              const isMatch = a.noteId
+                ? a.noteId === noteId
+                : (isSameText(a.description, noteTitle) || isSameText(a.actionType, noteTitle));
 
               if (isMatch) {
                 console.log(`[storage.ts:cancelNoteCompletion] Found matching action in report ${report.id}:`, a);
@@ -1220,7 +1239,8 @@ class StorageService {
   async exportDatabase(): Promise<void> {
     try {
       const data = {
-        printers: await this.getPrinters(),
+        // Все принтеры, включая архивные (у них есть история обслуживания)
+        printers: await this.getAll<Printer>(STORAGE_KEYS.PRINTERS),
         models: await this.getModels(),
         parts: await this.getParts(),
         knowledgeBase: await this.getKnowledgeBase(),
@@ -1228,6 +1248,8 @@ class StorageService {
         notes: await this.getNotes(),
         reportsHistory: await this.getReportsHistory(),
         locations: await this.getLocations(),
+        brands: await this.getBrands(),
+        printerLogs: await this.getPrinterLogs(),
         exportedAt: new Date().toISOString(),
       };
 
@@ -1239,7 +1261,7 @@ class StorageService {
       if (await Sharing.isAvailableAsync()) {
         await Sharing.shareAsync(fileUri, {
           mimeType: 'application/json',
-          dialogTitle: 'Экспорт базы данных',
+          dialogTitle: i18n.t('dashboard.exportDialogTitle'),
           UTI: 'public.json',
         });
       } else {
@@ -1278,6 +1300,8 @@ class StorageService {
       const newNotes: Note[] = data[STORAGE_KEYS.NOTES] || data.notes || [];
       const newHistory: ReportsHistory[] = data[STORAGE_KEYS.HISTORY] || data.reportsHistory || data.reports_history || [];
       const newLocations: LocationItem[] = data[STORAGE_KEYS.LOCATIONS] || data.locations || [];
+      const newBrands: BrandItem[] = data[STORAGE_KEYS.BRANDS] || data.brands || [];
+      const newPrinterLogs: PrinterLog[] = data[STORAGE_KEYS.PRINTER_LOGS] || data.printerLogs || [];
 
       await this.enqueueWrite(async () => {
         for (const item of newPrinters) await setDoc(doc(getWorkspaceCollectionRef(STORAGE_KEYS.PRINTERS), item.id || generateId()), item);
@@ -1287,6 +1311,8 @@ class StorageService {
         for (const item of newReports) await setDoc(doc(getWorkspaceCollectionRef(STORAGE_KEYS.REPORTS), item.id || generateId()), item);
         for (const item of newHistory) await setDoc(doc(getWorkspaceCollectionRef(STORAGE_KEYS.HISTORY), item.id || generateId()), item);
         for (const item of newLocations) await setDoc(doc(getWorkspaceCollectionRef(STORAGE_KEYS.LOCATIONS), item.id || generateId()), item);
+        for (const item of newBrands) await setDoc(doc(getWorkspaceCollectionRef(STORAGE_KEYS.BRANDS), item.id || generateId()), item);
+        for (const item of newPrinterLogs) await setDoc(doc(getWorkspaceCollectionRef(STORAGE_KEYS.PRINTER_LOGS), item.id || generateId()), item);
 
         if (newNotes.length > 0) {
           notes = newNotes;

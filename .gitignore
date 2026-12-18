@@ -2,3 +2,25 @@
 .expo/
 node/
 .git/
+
+# Артефакты сборки Android (EAS читает только этот .gitignore, вложенные не учитывает)
+app/android/build/
+app/android/app/build/
+app/android/app/.cxx/
+app/android/.gradle/
+app/android/.kotlin/
+app/android/local.properties
+
+# Защитные правила из app/.gitignore (ключи, сертификаты, локальные env)
+*.jks
+*.p8
+*.p12
+*.key
+*.pem
+*.mobileprovision
+.env*.local
+
+# Выходные файлы Expo/Metro
+app/dist/
+app/web-build/
+app/.metro-health-check*

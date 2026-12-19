@@ -14,6 +14,7 @@
 - Не удалять и не пересоздавать `app/android/` (prebuild --clean и т. п.), не делать `git reset --hard`, `git clean`, откаты.
 - Папка `app/android/` хранится в git намеренно: не добавлять `/android` в `app/.gitignore`. EAS при упаковке учитывает только корневой `.gitignore` — артефакты сборки Android (build, .cxx, .gradle, local.properties) должны быть перечислены там, иначе они попадают в архив и ломают сборку (autolinking с Windows-путями).
 - Пакет Android: `com.printersapp.workspace`. Версию менять синхронно в `app/app.json` (version, android.versionCode) и `app/android/app/build.gradle` (versionName, versionCode) — сборка берёт значения из build.gradle.
+- Изменения иконки, заставки, ориентации, плагинов и раздела `android` в `app/app.json` сами в сборку не попадают (папка `android/` хранится в git) — править `app/android/` вручную.
 - Expo Go не используется: только development build (`npx expo run:android`), у `run:android` нет флага `-c`.
 - EAS: `npx eas-cli build --platform android --profile production` (eas-cli не добавлять в зависимости).
 - Планы — в ROADMAP.md, выполненное отмечать там.

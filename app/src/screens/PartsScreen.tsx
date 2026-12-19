@@ -511,7 +511,7 @@ export default function PartsScreen({ initialPartId }: { initialPartId?: string 
                             onPress={() => toggleBuildingInModal(group.building)}
                             activeOpacity={0.7}
                           >
-                            <Text style={styles.locationGroupTitle}>
+                            <Text style={styles.locationGroupTitle} numberOfLines={1}>
                               🏢 {group.building ? group.building : t('parts.noBuilding')}
                             </Text>
                             <View style={styles.sectionRightRow}>
@@ -803,7 +803,7 @@ export default function PartsScreen({ initialPartId }: { initialPartId?: string 
                           onPress={() => toggleBuildingInModal(group.building)}
                           activeOpacity={0.7}
                         >
-                          <Text style={styles.locationGroupTitle}>
+                          <Text style={styles.locationGroupTitle} numberOfLines={1}>
                             🏢 {group.building ? group.building : t('parts.noBuilding')}
                           </Text>
                           <View style={styles.sectionRightRow}>
@@ -1232,10 +1232,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   locationGroupTitle: {
+    flexShrink: 1,
+    marginRight: 8,
     fontSize: 13,
     fontWeight: '700',
     color: '#495057',
-    letterSpacing: 0.3,
   },
   locationGroupBadge: {
     backgroundColor: '#E2E6EA',

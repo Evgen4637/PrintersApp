@@ -97,6 +97,7 @@
     "button": "Got it"
   },
   "common": {
+    "partsCommitError": "Failed to save part changes. Nothing was changed — please try again",
     "partQuantityOffline": "No connection to the server. Parts were not written off — try again when you are back online",
     "emptyList": "No records found",
     "addFirst": "+ Add first record",

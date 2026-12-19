@@ -9,11 +9,14 @@ import {
   doc,
   getDoc,
   getDocs,
+  getDocsFromServer,
   setDoc,
   updateDoc,
   deleteDoc,
   onSnapshot,
   runTransaction,
+  Transaction,
+  DocumentReference,
 } from 'firebase/firestore';
 import {
   Printer,
@@ -37,8 +40,16 @@ export interface LocationItem {
   updatedAt: string;
 }
 
+// Транзакция «детали + запись» не выполнена — ничего не изменено
+export class PartsCommitError extends Error {
+  constructor(message?: string) {
+    super(message || i18n.t('common.partsCommitError'));
+    this.name = 'PartsCommitError';
+  }
+}
+
 // Изменение количества детали не выполнено из-за отсутствия связи с сервером (транзакция требует сети)
-export class PartQuantityOfflineError extends Error {
+export class PartQuantityOfflineError extends PartsCommitError {
   constructor() {
     super(i18n.t('common.partQuantityOffline'));
     this.name = 'PartQuantityOfflineError';
@@ -47,6 +58,18 @@ export class PartQuantityOfflineError extends Error {
 
 export const isPartQuantityOfflineError = (error: unknown): error is PartQuantityOfflineError =>
   error instanceof PartQuantityOfflineError;
+
+export const isPartsCommitError = (error: unknown): error is PartsCommitError =>
+  error instanceof PartsCommitError;
+
+// Изменение количества детали (delta > 0 — возврат, delta < 0 — списание)
+type PartDelta = { partId: string; delta: number };
+
+// Запись, выполняемая вместе с изменением количества деталей
+type WriteOp =
+  | { kind: 'set'; ref: DocumentReference; data: any; merge?: boolean }
+  | { kind: 'update'; ref: DocumentReference; data: any }
+  | { kind: 'delete'; ref: DocumentReference };
 
 const isNetworkError = (error: any): boolean => {
   const code = String(error?.code || '');
@@ -535,32 +558,72 @@ class StorageService {
   private async _adjustPartQuantity(partId: string, delta: number): Promise<Part | null> {
     const part = parts.find(p => p.id === partId);
     if (part) {
-      const newQuantity = await this._changePartQuantity(partId, delta);
-      return newQuantity === null ? null : { ...part, quantity: newQuantity };
+      const result = await this._commitPartsChange([{ partId, delta }], []);
+      const newQuantity = result.get(partId);
+      return newQuantity === undefined ? null : { ...part, quantity: newQuantity };
     }
     return null;
   }
 
-  // Атомарное изменение количества детали на delta (транзакция Firestore): читает актуальное
-  // значение на сервере, количество не уходит ниже 0. Возвращает новое количество или null, если детали нет.
-  private async _changePartQuantity(partId: string, delta: number): Promise<number | null> {
+  // Изменение количества нескольких деталей и связанные записи (история, отчёт) — одной транзакцией Firestore:
+  // всё или ничего. Сначала читаются все детали, потом выполняются записи; количество не уходит ниже 0.
+  // Транзакция используется всегда, даже без деталей: без сети — одно и то же сообщение, а не зависание до появления связи.
+  // Возвращает новые количества по id деталей.
+  private async _commitPartsChange(deltas: PartDelta[], ops: WriteOp[]): Promise<Map<string, number>> {
     await assertWorkspaceReady();
-    const docRef = doc(getWorkspaceCollectionRef(STORAGE_KEYS.PARTS), partId);
+
+    const totals = new Map<string, number>();
+    for (const { partId, delta } of deltas) {
+      if (!partId || !delta) continue;
+      totals.set(partId, (totals.get(partId) || 0) + delta);
+    }
+
+    const partsCollection = getWorkspaceCollectionRef(STORAGE_KEYS.PARTS);
+    let result: Map<string, number>;
     try {
-      return await runTransaction(db, async transaction => {
-        const snap = await transaction.get(docRef);
-        if (!snap.exists()) return null;
-        const current = Number(snap.data().quantity) || 0;
-        const newQuantity = Math.max(0, current + delta);
-        transaction.update(docRef, { quantity: newQuantity, updatedAt: new Date().toISOString() });
-        return newQuantity;
+      result = await runTransaction(db, async (transaction: Transaction) => {
+        // 1. Все чтения — до записей
+        const snapshots = [];
+        for (const partId of totals.keys()) {
+          snapshots.push({ partId, snap: await transaction.get(doc(partsCollection, partId)) });
+        }
+
+        // 2. Записи
+        const now = new Date().toISOString();
+        const newQuantities = new Map<string, number>();
+        for (const { partId, snap } of snapshots) {
+          if (!snap.exists()) continue;
+          const current = Number(snap.data().quantity) || 0;
+          const newQuantity = Math.max(0, current + (totals.get(partId) || 0));
+          transaction.update(snap.ref, { quantity: newQuantity, updatedAt: now });
+          newQuantities.set(partId, newQuantity);
+        }
+        for (const op of ops) {
+          if (op.kind === 'set') {
+            if (op.merge) transaction.set(op.ref, op.data, { merge: true });
+            else transaction.set(op.ref, op.data);
+          } else if (op.kind === 'update') {
+            transaction.update(op.ref, op.data);
+          } else {
+            transaction.delete(op.ref);
+          }
+        }
+        return newQuantities;
       });
     } catch (error) {
+      console.error('[storage.ts:_commitPartsChange] Transaction failed:', error);
       if (isNetworkError(error)) {
         throw new PartQuantityOfflineError();
       }
-      throw error;
+      throw new PartsCommitError();
     }
+
+    // Обновляем локальный кэш сразу, не дожидаясь onSnapshot
+    for (const [partId, quantity] of result.entries()) {
+      const cached = parts.find(p => p.id === partId);
+      if (cached) cached.quantity = quantity;
+    }
+    return result;
   }
 
   async getKnowledgeBase(): Promise<KnowledgeBaseEntry[]> {
@@ -924,9 +987,12 @@ class StorageService {
         for (const report of reports) {
           let reportModified = false;
           let foundAction: DailyAction | null = null;
+          const deltas: PartDelta[] = [];
+          // Работаем с копией: кэш меняем только после успешной транзакции
+          const entries: DailyReportEntry[] = JSON.parse(JSON.stringify(report.entries));
 
-          for (let eIdx = report.entries.length - 1; eIdx >= 0; eIdx--) {
-            const entry = report.entries[eIdx];
+          for (let eIdx = entries.length - 1; eIdx >= 0; eIdx--) {
+            const entry = entries[eIdx];
             const targetActionIdx = entry.actions.findIndex(a =>
               (a.id && String(a.id) === actionId) ||
               a.timestamp === actionId ||
@@ -939,17 +1005,7 @@ class StorageService {
 
               // Возврат детали на склад при списании
               if (foundAction.partId && foundAction.quantity && foundAction.quantity > 0) {
-                try {
-                  const partsList = await this.getParts();
-                  const part = partsList.find(p => p.id === foundAction!.partId);
-                  if (part) {
-                    const restoredQty = await this._changePartQuantity(part.id, foundAction.quantity);
-                    console.log(`[storage.ts:deleteDailyAction] Restocking part ${part.id}: newQty=${restoredQty}`);
-                  }
-                } catch (restockErr) {
-                  if (isPartQuantityOfflineError(restockErr)) throw restockErr;
-                  console.warn('[storage.ts:deleteDailyAction] Error restocking part:', restockErr);
-                }
+                deltas.push({ partId: foundAction.partId, delta: foundAction.quantity });
               }
 
               // Удаляем акшн из массива действий
@@ -957,18 +1013,18 @@ class StorageService {
               reportModified = true;
 
               if (entry.actions.length === 0) {
-                report.entries.splice(eIdx, 1);
+                entries.splice(eIdx, 1);
               }
             }
           }
 
           if (reportModified) {
-            console.log(`[storage.ts:deleteDailyAction] Updating DailyReport ${report.id} in Firestore...`);
+            console.log(`[storage.ts:deleteDailyAction] Updating DailyReport ${report.id} in Firestore (with restock: ${deltas.length})...`);
             const docRef = doc(getWorkspaceCollectionRef(STORAGE_KEYS.REPORTS), report.id);
-            await setDoc(docRef, {
-              entries: report.entries,
-              updatedAt: new Date().toISOString(),
-            }, { merge: true });
+            await this._commitPartsChange(deltas, [
+              { kind: 'set', ref: docRef, data: { entries, updatedAt: new Date().toISOString() }, merge: true },
+            ]);
+            report.entries = entries;
             console.log(`[storage.ts:deleteDailyAction] DailyReport updated successfully.`);
 
             // Сброс статуса связанной задачи в false (через updateNote)
@@ -979,7 +1035,7 @@ class StorageService {
                   ? notesList.find(n => n.id === foundAction!.noteId)
                   : notesList.find(n => n.completed && isSameText(n.title, foundAction!.description));
                 if (targetNote) {
-                  const hasOtherActionsForNote = report.entries.some(e =>
+                  const hasOtherActionsForNote = entries.some(e =>
                     e.actions.some(a => a.noteId && a.noteId === targetNote.id)
                   );
                   if (!hasOtherActionsForNote) {
@@ -997,7 +1053,8 @@ class StorageService {
         }
 
         // 2. Поиск в PrinterLog
-        const logs = await this.getPrinterLogs();
+        // Только с сервера: без сети getDocs вернул бы пустой кэш, и запись со списанием осталась бы
+        const logs = await this._getPrinterLogsFromServer();
         const targetLog = logs.find(log =>
           log.id === actionId ||
           actionId.startsWith(`${log.id}_`) ||
@@ -1008,7 +1065,10 @@ class StorageService {
         if (targetLog) {
           console.log(`[storage.ts:deleteDailyAction] Action found in PrinterLog:`, targetLog);
 
+          const logDocRef = doc(getWorkspaceCollectionRef(STORAGE_KEYS.PRINTER_LOGS), targetLog.id);
           const isCompoundId = actionId.startsWith(`${targetLog.id}_`);
+          // Возврат деталей при полном удалении лога
+          const deltas: PartDelta[] = [];
 
           if (isCompoundId && targetLog.partsDeducted && targetLog.partsDeducted.length > 0) {
             const remainder = actionId.slice(targetLog.id.length + 1);
@@ -1031,18 +1091,8 @@ class StorageService {
             if (targetIndex !== -1) {
               const removedItem = targetLog.partsDeducted[targetIndex];
               if (removedItem && removedItem.partId) {
-                try {
-                  const partsList = await this.getParts();
-                  const part = partsList.find(p => p.id === removedItem.partId);
-                  if (part) {
-                    const restoredQty = await this._changePartQuantity(part.id, removedItem.quantity || 1);
-                    console.log(`[storage.ts:deleteDailyAction] Restocking targeted part ${part.id}: newQty=${restoredQty}`);
-                    if (restoredQty !== null) part.quantity = restoredQty;
-                  }
-                } catch (restockErr) {
-                  if (isPartQuantityOfflineError(restockErr)) throw restockErr;
-                  console.warn('[storage.ts:deleteDailyAction] Error restocking targeted part:', restockErr);
-                }
+                console.log(`[storage.ts:deleteDailyAction] Restocking targeted part ${removedItem.partId}: +${removedItem.quantity || 1}`);
+                deltas.push({ partId: removedItem.partId, delta: removedItem.quantity || 1 });
               }
 
               targetLog.partsDeducted.splice(targetIndex, 1);
@@ -1050,13 +1100,18 @@ class StorageService {
               // Если в логе еще остаются другие детали — обновляем базовый лог в PRINTER_LOGS
               if (targetLog.partsDeducted.length > 0) {
                 console.log(`[storage.ts:deleteDailyAction] Preserving PrinterLog ${targetLog.id} with ${targetLog.partsDeducted.length} remaining parts.`);
-                const logDocRef = doc(getWorkspaceCollectionRef(STORAGE_KEYS.PRINTER_LOGS), targetLog.id);
-                await updateDoc(logDocRef, sanitizeData({
-                  partsDeducted: targetLog.partsDeducted,
-                  partId: targetLog.partsDeducted.length === 1 ? targetLog.partsDeducted[0].partId : '',
-                  partName: targetLog.partsDeducted.length === 1 ? targetLog.partsDeducted[0].partName : '',
-                  quantityDeducted: targetLog.partsDeducted.length === 1 ? targetLog.partsDeducted[0].quantity : 0,
-                }) as any);
+                await this._commitPartsChange(deltas, [
+                  {
+                    kind: 'update',
+                    ref: logDocRef,
+                    data: sanitizeData({
+                      partsDeducted: targetLog.partsDeducted,
+                      partId: targetLog.partsDeducted.length === 1 ? targetLog.partsDeducted[0].partId : '',
+                      partName: targetLog.partsDeducted.length === 1 ? targetLog.partsDeducted[0].partName : '',
+                      quantityDeducted: targetLog.partsDeducted.length === 1 ? targetLog.partsDeducted[0].quantity : 0,
+                    }),
+                  },
+                ]);
                 return true;
               } else {
                 // Детали закончились. Проверяем, есть ли описание работ
@@ -1068,13 +1123,18 @@ class StorageService {
 
                 if (hasDescription) {
                   console.log(`[storage.ts:deleteDailyAction] Parts exhausted, but work description remains. Updating PrinterLog ${targetLog.id} to no write-off.`);
-                  const logDocRef = doc(getWorkspaceCollectionRef(STORAGE_KEYS.PRINTER_LOGS), targetLog.id);
-                  await updateDoc(logDocRef, sanitizeData({
-                    partsDeducted: [],
-                    partId: '',
-                    partName: 'без списания',
-                    quantityDeducted: 0,
-                  }) as any);
+                  await this._commitPartsChange(deltas, [
+                    {
+                      kind: 'update',
+                      ref: logDocRef,
+                      data: sanitizeData({
+                        partsDeducted: [],
+                        partId: '',
+                        partName: 'без списания',
+                        quantityDeducted: 0,
+                      }),
+                    },
+                  ]);
                   return true;
                 }
               }
@@ -1082,36 +1142,19 @@ class StorageService {
           } else {
             // Удаление всего лога (не составной ID или одиночная запись)
             if (targetLog.partsDeducted && targetLog.partsDeducted.length > 0) {
-              try {
-                const partsList = await this.getParts();
-                for (const pItem of targetLog.partsDeducted) {
-                  const part = partsList.find(p => p.id === pItem.partId);
-                  if (part) {
-                    const restoredQty = await this._changePartQuantity(part.id, pItem.quantity || 1);
-                    console.log(`[storage.ts:deleteDailyAction] Restocking part ${part.id}: newQty=${restoredQty}`);
-                    if (restoredQty !== null) part.quantity = restoredQty;
-                  }
-                }
-              } catch (restockErr) {
-                if (isPartQuantityOfflineError(restockErr)) throw restockErr;
-                console.warn('[storage.ts:deleteDailyAction] Error restocking parts from PrinterLog:', restockErr);
+              for (const pItem of targetLog.partsDeducted) {
+                deltas.push({ partId: pItem.partId, delta: pItem.quantity || 1 });
               }
             } else if (targetLog.partId && targetLog.quantityDeducted && targetLog.quantityDeducted > 0) {
-              try {
-                const partsList = await this.getParts();
-                const part = partsList.find(p => p.id === targetLog.partId);
-                if (part) {
-                  const restoredQty = await this._changePartQuantity(part.id, targetLog.quantityDeducted);
-                  if (restoredQty !== null) part.quantity = restoredQty;
-                }
-              } catch (restockErr) {
-                if (isPartQuantityOfflineError(restockErr)) throw restockErr;
-                console.warn('[storage.ts:deleteDailyAction] Error restocking part from PrinterLog:', restockErr);
-              }
+              deltas.push({ partId: targetLog.partId, delta: targetLog.quantityDeducted });
             }
           }
 
-          // Полное удаление лога: сброс статуса связанной задачи в false
+          // Полное удаление лога вместе с возвратом деталей — одной транзакцией
+          await this._commitPartsChange(deltas, [{ kind: 'delete', ref: logDocRef }]);
+          console.log(`[storage.ts:deleteDailyAction] PrinterLog deleted successfully.`);
+
+          // Сброс статуса связанной задачи в false
           try {
             const notesList = await this.getNotes();
             const targetNote = targetLog.noteId
@@ -1125,8 +1168,6 @@ class StorageService {
             console.warn('[storage.ts:deleteDailyAction] Could not reset task completed status:', noteErr);
           }
 
-          await this._delete(STORAGE_KEYS.PRINTER_LOGS, targetLog.id);
-          console.log(`[storage.ts:deleteDailyAction] PrinterLog deleted successfully.`);
           return true;
         }
 
@@ -1134,7 +1175,7 @@ class StorageService {
         return false;
       } catch (error: any) {
         console.error('[storage.ts:deleteDailyAction] ERROR during deletion:', error);
-        if (isPartQuantityOfflineError(error)) throw error;
+        if (isPartsCommitError(error)) throw error;
         return false;
       }
     });
@@ -1159,9 +1200,14 @@ class StorageService {
           return true;
         }
 
-        // 2. Ищем и удаляем соответствующую запись в PrinterLog
+        // Возврат всех деталей, удаление записи истории и правка отчётов — одной транзакцией
+        const deltas: PartDelta[] = [];
+        const ops: WriteOp[] = [];
+
+        // 2. Ищем соответствующую запись в PrinterLog
         console.log('[storage.ts:cancelNoteCompletion] Searching PrinterLog for matching entry...');
-        const allLogs = await this.getPrinterLogs();
+        // Только с сервера: без сети getDocs вернул бы пустой кэш — задача стала бы невыполненной, а запись и списание остались
+        const allLogs = await this._getPrinterLogsFromServer();
         // Сначала ищем строго по noteId. По названию — только среди старых записей без noteId и только точное совпадение,
         // чтобы не удалить чужую запись, в описании которой просто встречается название задачи.
         const matchingLog =
@@ -1172,49 +1218,31 @@ class StorageService {
         if (matchingLog) {
           console.log(`[storage.ts:cancelNoteCompletion] Found matching PrinterLog id=${matchingLog.id}`);
           if (matchingLog.partsDeducted && matchingLog.partsDeducted.length > 0) {
-            try {
-              const partsList = await this.getParts();
-              for (const pItem of matchingLog.partsDeducted) {
-                const part = partsList.find(p => p.id === pItem.partId);
-                if (part) {
-                  const returnQty = pItem.quantity || 1;
-                  const newQty = await this._changePartQuantity(part.id, returnQty);
-                  console.log(`[storage.ts:cancelNoteCompletion] Restocking part ${part.id}: +${returnQty} -> ${newQty}`);
-                  if (newQty !== null) part.quantity = newQty;
-                }
-              }
-              partsRestocked = true;
-            } catch (restockErr) {
-              if (isPartQuantityOfflineError(restockErr)) throw restockErr;
-              console.warn('[storage.ts:cancelNoteCompletion] Error restocking partsDeducted from PrinterLog:', restockErr);
+            for (const pItem of matchingLog.partsDeducted) {
+              const returnQty = pItem.quantity || 1;
+              console.log(`[storage.ts:cancelNoteCompletion] Restocking part ${pItem.partId}: +${returnQty}`);
+              deltas.push({ partId: pItem.partId, delta: returnQty });
             }
+            partsRestocked = true;
           } else if (matchingLog.partId && matchingLog.quantityDeducted && matchingLog.quantityDeducted > 0) {
-            try {
-              const partsList = await this.getParts();
-              const part = partsList.find(p => p.id === matchingLog.partId);
-              if (part) {
-                const restoredQty = await this._changePartQuantity(part.id, matchingLog.quantityDeducted);
-                console.log(`[storage.ts:cancelNoteCompletion] Restocking part ${part.id}: +${matchingLog.quantityDeducted} -> ${restoredQty}`);
-              }
-              partsRestocked = true;
-            } catch (restockErr) {
-              if (isPartQuantityOfflineError(restockErr)) throw restockErr;
-              console.warn('[storage.ts:cancelNoteCompletion] Error restocking part from PrinterLog:', restockErr);
-            }
+            console.log(`[storage.ts:cancelNoteCompletion] Restocking part ${matchingLog.partId}: +${matchingLog.quantityDeducted}`);
+            deltas.push({ partId: matchingLog.partId, delta: matchingLog.quantityDeducted });
+            partsRestocked = true;
           }
-          await this._delete(STORAGE_KEYS.PRINTER_LOGS, matchingLog.id);
-          console.log(`[storage.ts:cancelNoteCompletion] PrinterLog deleted.`);
+          ops.push({ kind: 'delete', ref: doc(getWorkspaceCollectionRef(STORAGE_KEYS.PRINTER_LOGS), matchingLog.id) });
         } else {
           console.log('[storage.ts:cancelNoteCompletion] No matching PrinterLog found.');
         }
 
-        // 3. Ищем и удаляем запись в DailyReport
+        // 3. Ищем записи в DailyReport (работаем с копиями, кэш меняем после успешной транзакции)
         console.log('[storage.ts:cancelNoteCompletion] Searching DailyReports for matching actions...');
         const reports = await this.getDailyReports();
+        const modifiedReports: Array<{ report: DailyReport; entries: DailyReportEntry[] }> = [];
         for (const report of reports) {
           let reportModified = false;
-          for (let eIdx = report.entries.length - 1; eIdx >= 0; eIdx--) {
-            const entry = report.entries[eIdx];
+          const entries: DailyReportEntry[] = JSON.parse(JSON.stringify(report.entries));
+          for (let eIdx = entries.length - 1; eIdx >= 0; eIdx--) {
+            const entry = entries[eIdx];
             for (let aIdx = entry.actions.length - 1; aIdx >= 0; aIdx--) {
               const a = entry.actions[aIdx];
               const isMatch = a.noteId
@@ -1224,17 +1252,7 @@ class StorageService {
               if (isMatch) {
                 console.log(`[storage.ts:cancelNoteCompletion] Found matching action in report ${report.id}:`, a);
                 if (!partsRestocked && a.partId && a.quantity && a.quantity > 0) {
-                  try {
-                    const partsList = await this.getParts();
-                    const part = partsList.find(p => p.id === a.partId);
-                    if (part) {
-                      const restoredQty = await this._changePartQuantity(part.id, a.quantity);
-                      if (restoredQty !== null) part.quantity = restoredQty;
-                    }
-                  } catch (restockErr) {
-                    if (isPartQuantityOfflineError(restockErr)) throw restockErr;
-                    console.warn('[storage.ts:cancelNoteCompletion] Error restocking part from DailyReport:', restockErr);
-                  }
+                  deltas.push({ partId: a.partId, delta: a.quantity });
                 }
                 entry.actions.splice(aIdx, 1);
                 reportModified = true;
@@ -1242,27 +1260,32 @@ class StorageService {
             }
 
             if (entry.actions.length === 0) {
-              report.entries.splice(eIdx, 1);
+              entries.splice(eIdx, 1);
               reportModified = true;
             }
           }
 
           if (reportModified) {
-            const docRef = doc(getWorkspaceCollectionRef(STORAGE_KEYS.REPORTS), report.id);
-            await setDoc(docRef, {
-              entries: report.entries,
-              updatedAt: new Date().toISOString(),
-            }, { merge: true });
-            console.log(`[storage.ts:cancelNoteCompletion] DailyReport ${report.id} updated.`);
+            ops.push({
+              kind: 'set',
+              ref: doc(getWorkspaceCollectionRef(STORAGE_KEYS.REPORTS), report.id),
+              data: { entries, updatedAt: new Date().toISOString() },
+              merge: true,
+            });
+            modifiedReports.push({ report, entries });
           }
         }
 
-        console.log(`[storage.ts:cancelNoteCompletion] SUCCESS`);
+        await this._commitPartsChange(deltas, ops);
+        for (const { report, entries } of modifiedReports) {
+          report.entries = entries;
+        }
+        console.log(`[storage.ts:cancelNoteCompletion] SUCCESS (log deleted: ${Boolean(matchingLog)}, reports updated: ${modifiedReports.length})`);
         return true;
       } catch (error: any) {
         console.error('[storage.ts:cancelNoteCompletion] ERROR:', error);
-        if (isPartQuantityOfflineError(error)) {
-          // Детали не возвращены и запись осталась — возвращаем задаче статус «выполнена», чтобы отмену можно было повторить
+        if (isPartsCommitError(error)) {
+          // Ничего не изменено — возвращаем задаче статус «выполнена», чтобы отмену можно было повторить
           try {
             await this._updateNoteLocal(noteId, { completed: true });
           } catch (revertErr) {
@@ -1397,25 +1420,15 @@ class StorageService {
     return this.enqueueWrite(async () => {
       await assertWorkspaceReady();
       const id = generateId();
-      
-      // Если указаны детали для списания (массив или одиночная деталь)
+
+      // Детали для списания (массив или одиночная деталь)
+      const deltas: PartDelta[] = [];
       if (log.partsDeducted && log.partsDeducted.length > 0) {
-        const partsList = await this.getParts();
         for (const pItem of log.partsDeducted) {
-          const part = partsList.find(p => p.id === pItem.partId);
-          if (part) {
-            const deductQty = pItem.quantity || 1;
-            const newQty = await this._changePartQuantity(part.id, -deductQty);
-            if (newQty !== null) part.quantity = newQty;
-          }
+          deltas.push({ partId: pItem.partId, delta: -(pItem.quantity || 1) });
         }
       } else if (log.partId) {
-        const deductQty = log.quantityDeducted || 1;
-        const partsList = await this.getParts();
-        const part = partsList.find(p => p.id === log.partId);
-        if (part) {
-          await this._changePartQuantity(part.id, -deductQty);
-        }
+        deltas.push({ partId: log.partId, delta: -(log.quantityDeducted || 1) });
       }
 
       const newLog: PrinterLog = sanitizeData({
@@ -1424,7 +1437,11 @@ class StorageService {
         date: log.date || new Date().toISOString(),
         description: log.description || '',
       });
-      await setDoc(doc(getWorkspaceCollectionRef(STORAGE_KEYS.PRINTER_LOGS), id), newLog);
+
+      // Списание всех деталей и запись в историю — одной транзакцией (всё или ничего)
+      await this._commitPartsChange(deltas, [
+        { kind: 'set', ref: doc(getWorkspaceCollectionRef(STORAGE_KEYS.PRINTER_LOGS), id), data: newLog },
+      ]);
       return newLog;
     });
   }
@@ -1445,30 +1462,37 @@ class StorageService {
         }
       }
 
+      // Возврат деталей и удаление записи — одной транзакцией (всё или ничего)
+      const deltas: PartDelta[] = [];
       if (targetLog) {
         if (targetLog.partsDeducted && targetLog.partsDeducted.length > 0) {
-          const partsList = await this.getParts();
           for (const pItem of targetLog.partsDeducted) {
-            const part = partsList.find(p => p.id === pItem.partId);
-            if (part) {
-              const returnQty = pItem.quantity || 1;
-              const newQty = await this._changePartQuantity(part.id, returnQty);
-              if (newQty !== null) part.quantity = newQty;
-            }
+            deltas.push({ partId: pItem.partId, delta: pItem.quantity || 1 });
           }
         } else if (targetLog.partId) {
-          const returnQty = targetLog.quantityDeducted || 1;
-          const partsList = await this.getParts();
-          const part = partsList.find(p => p.id === targetLog.partId);
-          if (part) {
-            await this._changePartQuantity(part.id, returnQty);
-          }
+          deltas.push({ partId: targetLog.partId, delta: targetLog.quantityDeducted || 1 });
         }
       }
 
-      await deleteDoc(docRef);
+      await this._commitPartsChange(deltas, [{ kind: 'delete', ref: docRef }]);
       return true;
     });
+  }
+
+  // История принтеров строго с сервера (для операций, где пустой офлайн-кэш привёл бы к рассинхрону).
+  // Без сети — PartQuantityOfflineError, при другой ошибке — PartsCommitError.
+  private async _getPrinterLogsFromServer(): Promise<PrinterLog[]> {
+    await assertWorkspaceReady();
+    try {
+      const snap = await getDocsFromServer(getWorkspaceCollectionRef(STORAGE_KEYS.PRINTER_LOGS));
+      return snap.docs.map(d => ({ ...d.data(), id: d.id } as PrinterLog));
+    } catch (error) {
+      console.error('[storage.ts:_getPrinterLogsFromServer] Error fetching printer logs from server:', error);
+      if (isNetworkError(error)) {
+        throw new PartQuantityOfflineError();
+      }
+      throw new PartsCommitError();
+    }
   }
 
   async getPrinterLogs(): Promise<PrinterLog[]> {

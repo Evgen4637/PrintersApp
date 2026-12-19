@@ -379,12 +379,18 @@ export default function PrintersScreen({ initialPrinterId }: { initialPrinterId?
   // Filter printers by search query
   const currentPrinterList = isArchiveMode ? archivedPrinters : printers;
 
+  // Новые принтеры первыми (по createdAt по убыванию)
+  const createdAtMs = (p: Printer) => {
+    const ms = p.createdAt ? Date.parse(p.createdAt) : NaN;
+    return isNaN(ms) ? 0 : ms;
+  };
+
   const filteredPrinters = currentPrinterList.filter(printer =>
     printer.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
     printer.serialNumber?.toLowerCase().includes(searchQuery.toLowerCase()) ||
     printer.macAddress?.toLowerCase().includes(searchQuery.toLowerCase()) ||
     printer.ipAddress?.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  ).sort((a, b) => createdAtMs(b) - createdAtMs(a));
 
   // Model Manager functions
   const handleOpenModelManager = () => {

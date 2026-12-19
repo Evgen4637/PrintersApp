@@ -97,6 +97,7 @@
     "button": "Got it"
   },
   "common": {
+    "partQuantityOffline": "No connection to the server. Parts were not written off — try again when you are back online",
     "emptyList": "No records found",
     "addFirst": "+ Add first record",
     "cancel": "Cancel",

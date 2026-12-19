@@ -18,7 +18,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useAndroidBack } from '../utils/useAndroidBack';
-import storage from '../services/storage';
+import storage, { isPartQuantityOfflineError } from '../services/storage';
 import { Ionicons } from '@expo/vector-icons';
 import { ensureImmersiveMode } from '../utils/useImmersiveMode';
 import { Printer, PrinterModel, PrinterLog, Part, BrandItem } from '../models/types';
@@ -484,7 +484,7 @@ export default function PrintersScreen({ initialPrinterId }: { initialPrinterId?
       setAvailableParts(updatedParts);
     } catch (error) {
       console.error('Ошибка сохранения записи:', error);
-      Alert.alert(t('common.error'), t('printers.saveLogError'));
+      Alert.alert(t('common.error'), isPartQuantityOfflineError(error) ? error.message : t('printers.saveLogError'));
     } finally {
       setSavingLog(false);
     }
@@ -510,7 +510,7 @@ export default function PrintersScreen({ initialPrinterId }: { initialPrinterId?
               setAvailableParts(updatedParts);
             } catch (error) {
               console.error('Ошибка удаления записи:', error);
-              Alert.alert(t('common.error'), t('printers.deleteLogError'));
+              Alert.alert(t('common.error'), isPartQuantityOfflineError(error) ? error.message : t('printers.deleteLogError'));
             }
           },
         },

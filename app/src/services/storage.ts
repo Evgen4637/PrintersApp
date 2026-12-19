@@ -13,6 +13,7 @@ import {
   updateDoc,
   deleteDoc,
   onSnapshot,
+  runTransaction,
 } from 'firebase/firestore';
 import {
   Printer,
@@ -35,6 +36,23 @@ export interface LocationItem {
   createdAt: string;
   updatedAt: string;
 }
+
+// Изменение количества детали не выполнено из-за отсутствия связи с сервером (транзакция требует сети)
+export class PartQuantityOfflineError extends Error {
+  constructor() {
+    super(i18n.t('common.partQuantityOffline'));
+    this.name = 'PartQuantityOfflineError';
+  }
+}
+
+export const isPartQuantityOfflineError = (error: unknown): error is PartQuantityOfflineError =>
+  error instanceof PartQuantityOfflineError;
+
+const isNetworkError = (error: any): boolean => {
+  const code = String(error?.code || '');
+  const message = String(error?.message || '');
+  return code === 'unavailable' || code === 'deadline-exceeded' || /offline|network/i.test(message);
+};
 
 const STORAGE_KEYS = {
   PRINTERS: 'printers',
@@ -517,10 +535,32 @@ class StorageService {
   private async _adjustPartQuantity(partId: string, delta: number): Promise<Part | null> {
     const part = parts.find(p => p.id === partId);
     if (part) {
-      const newQuantity = Math.max(0, part.quantity + delta);
-      return this._update<Part>(STORAGE_KEYS.PARTS, partId, { quantity: newQuantity });
+      const newQuantity = await this._changePartQuantity(partId, delta);
+      return newQuantity === null ? null : { ...part, quantity: newQuantity };
     }
     return null;
+  }
+
+  // Атомарное изменение количества детали на delta (транзакция Firestore): читает актуальное
+  // значение на сервере, количество не уходит ниже 0. Возвращает новое количество или null, если детали нет.
+  private async _changePartQuantity(partId: string, delta: number): Promise<number | null> {
+    await assertWorkspaceReady();
+    const docRef = doc(getWorkspaceCollectionRef(STORAGE_KEYS.PARTS), partId);
+    try {
+      return await runTransaction(db, async transaction => {
+        const snap = await transaction.get(docRef);
+        if (!snap.exists()) return null;
+        const current = Number(snap.data().quantity) || 0;
+        const newQuantity = Math.max(0, current + delta);
+        transaction.update(docRef, { quantity: newQuantity, updatedAt: new Date().toISOString() });
+        return newQuantity;
+      });
+    } catch (error) {
+      if (isNetworkError(error)) {
+        throw new PartQuantityOfflineError();
+      }
+      throw error;
+    }
   }
 
   async getKnowledgeBase(): Promise<KnowledgeBaseEntry[]> {
@@ -903,11 +943,11 @@ class StorageService {
                   const partsList = await this.getParts();
                   const part = partsList.find(p => p.id === foundAction!.partId);
                   if (part) {
-                    const restoredQty = part.quantity + foundAction.quantity;
+                    const restoredQty = await this._changePartQuantity(part.id, foundAction.quantity);
                     console.log(`[storage.ts:deleteDailyAction] Restocking part ${part.id}: newQty=${restoredQty}`);
-                    await this._update<Part>(STORAGE_KEYS.PARTS, part.id, { quantity: restoredQty });
                   }
                 } catch (restockErr) {
+                  if (isPartQuantityOfflineError(restockErr)) throw restockErr;
                   console.warn('[storage.ts:deleteDailyAction] Error restocking part:', restockErr);
                 }
               }
@@ -995,12 +1035,12 @@ class StorageService {
                   const partsList = await this.getParts();
                   const part = partsList.find(p => p.id === removedItem.partId);
                   if (part) {
-                    const restoredQty = (part.quantity || 0) + (removedItem.quantity || 1);
+                    const restoredQty = await this._changePartQuantity(part.id, removedItem.quantity || 1);
                     console.log(`[storage.ts:deleteDailyAction] Restocking targeted part ${part.id}: newQty=${restoredQty}`);
-                    await this._update<Part>(STORAGE_KEYS.PARTS, part.id, { quantity: restoredQty });
-                    part.quantity = restoredQty;
+                    if (restoredQty !== null) part.quantity = restoredQty;
                   }
                 } catch (restockErr) {
+                  if (isPartQuantityOfflineError(restockErr)) throw restockErr;
                   console.warn('[storage.ts:deleteDailyAction] Error restocking targeted part:', restockErr);
                 }
               }
@@ -1047,13 +1087,13 @@ class StorageService {
                 for (const pItem of targetLog.partsDeducted) {
                   const part = partsList.find(p => p.id === pItem.partId);
                   if (part) {
-                    const restoredQty = (part.quantity || 0) + (pItem.quantity || 1);
+                    const restoredQty = await this._changePartQuantity(part.id, pItem.quantity || 1);
                     console.log(`[storage.ts:deleteDailyAction] Restocking part ${part.id}: newQty=${restoredQty}`);
-                    await this._update<Part>(STORAGE_KEYS.PARTS, part.id, { quantity: restoredQty });
-                    part.quantity = restoredQty;
+                    if (restoredQty !== null) part.quantity = restoredQty;
                   }
                 }
               } catch (restockErr) {
+                if (isPartQuantityOfflineError(restockErr)) throw restockErr;
                 console.warn('[storage.ts:deleteDailyAction] Error restocking parts from PrinterLog:', restockErr);
               }
             } else if (targetLog.partId && targetLog.quantityDeducted && targetLog.quantityDeducted > 0) {
@@ -1061,11 +1101,11 @@ class StorageService {
                 const partsList = await this.getParts();
                 const part = partsList.find(p => p.id === targetLog.partId);
                 if (part) {
-                  const restoredQty = (part.quantity || 0) + targetLog.quantityDeducted;
-                  await this._update<Part>(STORAGE_KEYS.PARTS, part.id, { quantity: restoredQty });
-                  part.quantity = restoredQty;
+                  const restoredQty = await this._changePartQuantity(part.id, targetLog.quantityDeducted);
+                  if (restoredQty !== null) part.quantity = restoredQty;
                 }
               } catch (restockErr) {
+                if (isPartQuantityOfflineError(restockErr)) throw restockErr;
                 console.warn('[storage.ts:deleteDailyAction] Error restocking part from PrinterLog:', restockErr);
               }
             }
@@ -1094,6 +1134,7 @@ class StorageService {
         return false;
       } catch (error: any) {
         console.error('[storage.ts:deleteDailyAction] ERROR during deletion:', error);
+        if (isPartQuantityOfflineError(error)) throw error;
         return false;
       }
     });
@@ -1137,14 +1178,14 @@ class StorageService {
                 const part = partsList.find(p => p.id === pItem.partId);
                 if (part) {
                   const returnQty = pItem.quantity || 1;
-                  const newQty = (part.quantity || 0) + returnQty;
+                  const newQty = await this._changePartQuantity(part.id, returnQty);
                   console.log(`[storage.ts:cancelNoteCompletion] Restocking part ${part.id}: +${returnQty} -> ${newQty}`);
-                  await this._update<Part>(STORAGE_KEYS.PARTS, part.id, { quantity: newQty });
-                  part.quantity = newQty;
+                  if (newQty !== null) part.quantity = newQty;
                 }
               }
               partsRestocked = true;
             } catch (restockErr) {
+              if (isPartQuantityOfflineError(restockErr)) throw restockErr;
               console.warn('[storage.ts:cancelNoteCompletion] Error restocking partsDeducted from PrinterLog:', restockErr);
             }
           } else if (matchingLog.partId && matchingLog.quantityDeducted && matchingLog.quantityDeducted > 0) {
@@ -1152,12 +1193,12 @@ class StorageService {
               const partsList = await this.getParts();
               const part = partsList.find(p => p.id === matchingLog.partId);
               if (part) {
-                const restoredQty = part.quantity + matchingLog.quantityDeducted;
+                const restoredQty = await this._changePartQuantity(part.id, matchingLog.quantityDeducted);
                 console.log(`[storage.ts:cancelNoteCompletion] Restocking part ${part.id}: +${matchingLog.quantityDeducted} -> ${restoredQty}`);
-                await this._update<Part>(STORAGE_KEYS.PARTS, part.id, { quantity: restoredQty });
               }
               partsRestocked = true;
             } catch (restockErr) {
+              if (isPartQuantityOfflineError(restockErr)) throw restockErr;
               console.warn('[storage.ts:cancelNoteCompletion] Error restocking part from PrinterLog:', restockErr);
             }
           }
@@ -1187,11 +1228,11 @@ class StorageService {
                     const partsList = await this.getParts();
                     const part = partsList.find(p => p.id === a.partId);
                     if (part) {
-                      const restoredQty = part.quantity + a.quantity;
-                      await this._update<Part>(STORAGE_KEYS.PARTS, part.id, { quantity: restoredQty });
-                      part.quantity = restoredQty;
+                      const restoredQty = await this._changePartQuantity(part.id, a.quantity);
+                      if (restoredQty !== null) part.quantity = restoredQty;
                     }
                   } catch (restockErr) {
+                    if (isPartQuantityOfflineError(restockErr)) throw restockErr;
                     console.warn('[storage.ts:cancelNoteCompletion] Error restocking part from DailyReport:', restockErr);
                   }
                 }
@@ -1220,6 +1261,15 @@ class StorageService {
         return true;
       } catch (error: any) {
         console.error('[storage.ts:cancelNoteCompletion] ERROR:', error);
+        if (isPartQuantityOfflineError(error)) {
+          // Детали не возвращены и запись осталась — возвращаем задаче статус «выполнена», чтобы отмену можно было повторить
+          try {
+            await this._updateNoteLocal(noteId, { completed: true });
+          } catch (revertErr) {
+            console.warn('[storage.ts:cancelNoteCompletion] Could not restore task status:', revertErr);
+          }
+          throw error;
+        }
         return false;
       }
     });
@@ -1355,9 +1405,8 @@ class StorageService {
           const part = partsList.find(p => p.id === pItem.partId);
           if (part) {
             const deductQty = pItem.quantity || 1;
-            const newQty = Math.max(0, part.quantity - deductQty);
-            await this._update<Part>(STORAGE_KEYS.PARTS, part.id, { quantity: newQty });
-            part.quantity = newQty;
+            const newQty = await this._changePartQuantity(part.id, -deductQty);
+            if (newQty !== null) part.quantity = newQty;
           }
         }
       } else if (log.partId) {
@@ -1365,8 +1414,7 @@ class StorageService {
         const partsList = await this.getParts();
         const part = partsList.find(p => p.id === log.partId);
         if (part) {
-          const newQty = Math.max(0, part.quantity - deductQty);
-          await this._update<Part>(STORAGE_KEYS.PARTS, part.id, { quantity: newQty });
+          await this._changePartQuantity(part.id, -deductQty);
         }
       }
 
@@ -1404,9 +1452,8 @@ class StorageService {
             const part = partsList.find(p => p.id === pItem.partId);
             if (part) {
               const returnQty = pItem.quantity || 1;
-              const newQty = (part.quantity || 0) + returnQty;
-              await this._update<Part>(STORAGE_KEYS.PARTS, part.id, { quantity: newQty });
-              part.quantity = newQty;
+              const newQty = await this._changePartQuantity(part.id, returnQty);
+              if (newQty !== null) part.quantity = newQty;
             }
           }
         } else if (targetLog.partId) {
@@ -1414,8 +1461,7 @@ class StorageService {
           const partsList = await this.getParts();
           const part = partsList.find(p => p.id === targetLog.partId);
           if (part) {
-            const newQty = (part.quantity || 0) + returnQty;
-            await this._update<Part>(STORAGE_KEYS.PARTS, part.id, { quantity: newQty });
+            await this._changePartQuantity(part.id, returnQty);
           }
         }
       }

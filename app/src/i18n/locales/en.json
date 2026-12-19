@@ -387,6 +387,7 @@
     "colDateTime": "Date / Time",
     "colPrinterName": "Printer Name",
     "colModel": "Model",
+    "colLocation": "Location",
     "colActions": "Completed Work",
     "colParts": "Parts / Deductions",
     "generatedAt": "Generated:",

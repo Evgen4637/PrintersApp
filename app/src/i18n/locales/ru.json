@@ -387,6 +387,7 @@
     "colDateTime": "Дата / Время",
     "colPrinterName": "Имя принтера",
     "colModel": "Модель",
+    "colLocation": "Место расположения",
     "colActions": "Выполненные работы",
     "colParts": "Детали / Списание",
     "generatedAt": "Сформировано:",

@@ -12,6 +12,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
+import * as FileSystem from 'expo-file-system/legacy';
 import storage, { toLocalDateString } from '../services/storage';
 import { DailyReportEntry, DailyAction, ReportsHistory } from '../models/types';
 
@@ -113,16 +114,13 @@ export default function DailyReportScreen() {
         const printer = allPrinters.find(p => p.name.toLowerCase() === printerName.toLowerCase());
         const model = printer ? allModels.find(m => m.id === printer.modelId) : null;
         const modelName = model ? model.name : '—';
+        const locationText = printer?.location
+          ? [printer.location.building, printer.location.room].map(s => (s || '').trim()).filter(Boolean).join(', ') || '—'
+          : '—';
 
         entries.forEach(entry => {
           entry.actions.forEach(action => {
             totalActionsCount++;
-            const isTaskEntry = Boolean(
-              action.description &&
-              action.description.trim() &&
-              action.description !== 'Обслуживание'
-            );
-            const titleText = isTaskEntry ? action.description!.trim() : t('dailyReport.maintenanceAction');
             const isWriteOff = action.quantity > 0 && action.partName && action.partName !== 'без списания';
             const formattedDateStr = action.timestamp
               ? new Date(action.timestamp).toLocaleDateString(locale, {
@@ -139,7 +137,7 @@ export default function DailyReportScreen() {
                 <td style="padding: 8px; border: 1px solid #ddd;">${formattedDateStr}</td>
                 <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold;">${printerName}</td>
                 <td style="padding: 8px; border: 1px solid #ddd;">${modelName}</td>
-                <td style="padding: 8px; border: 1px solid #ddd; color: #D97706; font-weight: bold;">${titleText}</td>
+                <td style="padding: 8px; border: 1px solid #ddd;">${locationText}</td>
                 <td style="padding: 8px; border: 1px solid #ddd;">${isWriteOff ? `${action.partName} (x${action.quantity})` : t('dailyReport.noWriteOff')}</td>
               </tr>
             `;
@@ -176,7 +174,7 @@ export default function DailyReportScreen() {
                   <th>${t('dailyReport.colDateTime')}</th>
                   <th>${t('dailyReport.colPrinterName')}</th>
                   <th>${t('dailyReport.colModel')}</th>
-                  <th>${t('dailyReport.colActions')}</th>
+                  <th>${t('dailyReport.colLocation')}</th>
                   <th>${t('dailyReport.colParts')}</th>
                 </tr>
               </thead>
@@ -191,7 +189,29 @@ export default function DailyReportScreen() {
         </html>
       `;
 
-      const { uri } = await Print.printToFileAsync({ html: htmlContent });
+      const { uri: printedUri } = await Print.printToFileAsync({ html: htmlContent });
+
+      // Имя файла: report_ДД_ММ_ГГГГ.pdf или report_ДД_ММ_ГГГГ-ДД_ММ_ГГГГ.pdf для периода
+      const toFileDate = (str: string) => {
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str.trim());
+        return m ? `${m[3]}_${m[2]}_${m[1]}` : str.trim().replace(/[^0-9A-Za-z]+/g, '_');
+      };
+      const startPart = toFileDate(startDate);
+      const endPart = toFileDate(endDate);
+      const fileName = startPart === endPart ? `report_${startPart}.pdf` : `report_${startPart}-${endPart}.pdf`;
+
+      let uri = printedUri;
+      if (FileSystem.cacheDirectory) {
+        const target = `${FileSystem.cacheDirectory}${fileName}`;
+        try {
+          await FileSystem.deleteAsync(target, { idempotent: true });
+          await FileSystem.copyAsync({ from: printedUri, to: target });
+          uri = target;
+        } catch (copyError) {
+          console.error('Не удалось переименовать PDF:', copyError);
+        }
+      }
+
       if (await Sharing.isAvailableAsync()) {
         await Sharing.shareAsync(uri, {
           mimeType: 'application/pdf',

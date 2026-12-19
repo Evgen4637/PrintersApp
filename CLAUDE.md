@@ -16,6 +16,7 @@
 - Пакет Android: `com.printersapp.workspace`. Версию менять синхронно в `app/app.json` (version, android.versionCode) и `app/android/app/build.gradle` (versionName, versionCode) — сборка берёт значения из build.gradle.
 - Expo Go не используется: только development build (`npx expo run:android`), у `run:android` нет флага `-c`.
 - EAS: `npx eas-cli build --platform android --profile production` (eas-cli не добавлять в зависимости).
+- Планы — в ROADMAP.md, выполненное отмечать там.
 
 ## Проверка после правок
 ```

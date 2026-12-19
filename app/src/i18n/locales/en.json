@@ -132,7 +132,9 @@
     "createPlaceholder": "e.g., Xerox, HP...",
     "deleteTitle": "Delete brand",
     "deleteConfirm": "Delete brand \"{{brand}}\"?",
-    "createError": "Failed to create brand"
+    "createError": "Failed to create brand",
+    "inUse": "Brand \"{{brand}}\" is in use and cannot be deleted.\nPrinters: {{printers}}\nParts: {{parts}}\nArticles: {{articles}}",
+    "checkUsageError": "Failed to check brand usage"
   },
   "dashboard": {
     "title": "Printer Maintenance",

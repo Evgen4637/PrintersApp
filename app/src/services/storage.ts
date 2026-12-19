@@ -474,6 +474,22 @@ class StorageService {
     } as BrandItem);
   }
 
+  // Сколько принтеров (включая архивные), деталей и статей Базы знаний используют бренд
+  async getBrandUsage(brandName: string): Promise<{ printers: number; parts: number; articles: number }> {
+    const name = brandName.trim().toLowerCase();
+    const [allPrinters, allParts, allArticles] = await Promise.all([
+      this.getAll<Printer>(STORAGE_KEYS.PRINTERS),
+      this.getAll<Part>(STORAGE_KEYS.PARTS),
+      this.getAll<KnowledgeBaseEntry>(STORAGE_KEYS.KNOWLEDGE),
+    ]);
+    const matches = (b?: string) => !!b && b.trim().toLowerCase() === name;
+    return {
+      printers: allPrinters.filter(p => matches(p.brand)).length,
+      parts: allParts.filter(p => matches(p.brand)).length,
+      articles: allArticles.filter(a => matches(a.brand)).length,
+    };
+  }
+
   async deleteBrand(idOrName: string): Promise<boolean> {
     const target = brands.find(b => b.id === idOrName || b.name.toLowerCase() === idOrName.toLowerCase());
     if (target) {

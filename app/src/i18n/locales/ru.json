@@ -132,7 +132,9 @@
     "createPlaceholder": "Например: Xerox, HP...",
     "deleteTitle": "Удаление бренда",
     "deleteConfirm": "Удалить бренд \"{{brand}}\"?",
-    "createError": "Не удалось создать бренд"
+    "createError": "Не удалось создать бренд",
+    "inUse": "Бренд \"{{brand}}\" используется и не может быть удалён.\nПринтеров: {{printers}}\nДеталей: {{parts}}\nСтатей: {{articles}}",
+    "checkUsageError": "Не удалось проверить использование бренда"
   },
   "dashboard": {
     "title": "Обслуживание принтеров",

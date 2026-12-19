@@ -190,6 +190,22 @@ export default function PrintersScreen({ initialPrinterId }: { initialPrinterId?
   };
 
   const handleDeleteBrand = async (brandName: string) => {
+    // Бренд, который используется принтерами или деталями, удалять нельзя
+    try {
+      const usage = await storage.getBrandUsage(brandName);
+      if (usage.printers > 0 || usage.parts > 0 || usage.articles > 0) {
+        Alert.alert(
+          t('brandSelector.deleteTitle'),
+          t('brandSelector.inUse', { brand: brandName, printers: usage.printers, parts: usage.parts, articles: usage.articles })
+        );
+        return;
+      }
+    } catch (error) {
+      console.error('Error checking brand usage:', error);
+      Alert.alert(t('common.error'), t('brandSelector.checkUsageError'));
+      return;
+    }
+
     try {
       await storage.deleteBrand(brandName);
       const updated = await storage.getBrands();

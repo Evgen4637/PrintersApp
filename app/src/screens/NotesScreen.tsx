@@ -55,6 +55,7 @@ export default function NotesScreen() {
   const [printerSearchQuery, setPrinterSearchQuery] = useState('');
   const [showPartsPicker, setShowPartsPicker] = useState(false);
   const [partsSearchQuery, setPartsSearchQuery] = useState('');
+  const [showAllParts, setShowAllParts] = useState(false);
 
   useEffect(() => {
     loadData();
@@ -493,7 +494,7 @@ export default function NotesScreen() {
                       </Text>
                       <TouchableOpacity
                         style={styles.addPartButton}
-                        onPress={() => setShowPartsPicker(true)}
+                        onPress={() => { setShowAllParts(false); setShowPartsPicker(true); }}
                       >
                         <Text style={styles.addPartButtonText}>+ {t('notes.addPart')}</Text>
                       </TouchableOpacity>
@@ -809,7 +810,17 @@ export default function NotesScreen() {
                     const query = partsSearchQuery.trim().toLowerCase();
                     const availableParts = parts.filter(p => p.quantity > 0);
 
+                    const selPrinter = selectedPrinterId ? printers.find(p => p.id === selectedPrinterId) : null;
+                    const modelId = selPrinter?.modelId;
+
+                    // При выбранном принтере — только совместимые с его моделью и универсальные (без compatibleModels)
+                    const isPartForModel = (part: typeof availableParts[number]) =>
+                      !part.compatibleModels || part.compatibleModels.length === 0 || (!!modelId && part.compatibleModels.includes(modelId));
+                    const filterByModel = !!modelId && !showAllParts;
+                    const hasHiddenParts = filterByModel && availableParts.some(part => !isPartForModel(part));
+
                     const filteredParts = availableParts.filter(part => {
+                      if (filterByModel && !isPartForModel(part)) return false;
                       if (!query) return true;
                       return (
                         part.partNumber.toLowerCase().includes(query) ||
@@ -817,8 +828,17 @@ export default function NotesScreen() {
                       );
                     });
 
-                    const selPrinter = selectedPrinterId ? printers.find(p => p.id === selectedPrinterId) : null;
-                    const modelId = selPrinter?.modelId;
+                    const showAllButton = hasHiddenParts ? (
+                      <TouchableOpacity
+                        key="show-all-parts"
+                        style={styles.printerModalItem}
+                        onPress={() => setShowAllParts(true)}
+                      >
+                        <Text style={[styles.printerModalItemText, { color: '#2196F3' }]}>
+                          {t('notes.showAllParts')}
+                        </Text>
+                      </TouchableOpacity>
+                    ) : null;
 
                     filteredParts.sort((a, b) => {
                       if (modelId) {
@@ -831,13 +851,20 @@ export default function NotesScreen() {
 
                     if (filteredParts.length === 0) {
                       return (
-                        <Text style={styles.modalEmptyText}>
-                          {partsSearchQuery ? t('common.notFound') : t('notes.noPartsInStock')}
-                        </Text>
+                        <>
+                          <Text style={styles.modalEmptyText}>
+                            {partsSearchQuery
+                              ? t('common.notFound')
+                              : hasHiddenParts
+                                ? t('notes.noCompatibleParts')
+                                : t('notes.noPartsInStock')}
+                          </Text>
+                          {showAllButton}
+                        </>
                       );
                     }
 
-                    return filteredParts.map(part => {
+                    return [...filteredParts.map(part => {
                       const selectedItem = selectedParts.find(p => p.part.id === part.id);
                       return (
                         <TouchableOpacity
@@ -891,7 +918,7 @@ export default function NotesScreen() {
                           )}
                         </TouchableOpacity>
                       );
-                    });
+                    }), showAllButton];
                   })()}
                 </ScrollView>
                 <TouchableOpacity

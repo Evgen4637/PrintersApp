@@ -421,6 +421,8 @@
     "workDescriptionPlaceholder": "Описание выполненных работ...",
     "noPartsSelected": "Детали не выбраны (выберите для списания)",
     "noPartsInStock": "Нет деталей в наличии",
+    "showAllParts": "Показать все детали",
+    "noCompatibleParts": "Нет совместимых деталей в наличии",
     "inStockCount": "В наличии: {{count}} шт.",
     "partAlreadyAtMaxStock": "Деталь {{partNumber}} уже выбрана в максимальном количестве ({{max}} шт.)",
     "partQuantityIncremented": "Количество для {{partNumber}} увеличено до {{quantity}}",

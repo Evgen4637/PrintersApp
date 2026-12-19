@@ -421,6 +421,8 @@
     "workDescriptionPlaceholder": "Description of performed work...",
     "noPartsSelected": "No parts selected (select to write off)",
     "noPartsInStock": "No parts in stock",
+    "showAllParts": "Show all parts",
+    "noCompatibleParts": "No compatible parts in stock",
     "inStockCount": "In stock: {{count}} pcs.",
     "partAlreadyAtMaxStock": "Part {{partNumber}} is already at maximum available quantity ({{max}} pcs.)",
     "partQuantityIncremented": "Quantity for {{partNumber}} increased to {{quantity}}",

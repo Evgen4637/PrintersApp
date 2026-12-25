@@ -9,11 +9,13 @@ import {
   Platform,
   NativeSyntheticEvent,
   NativeScrollEvent,
+  LayoutChangeEvent,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
-const { width } = Dimensions.get('window');
+const { width: windowWidth } = Dimensions.get('window');
+const isWeb = Platform.OS === 'web';
 
 interface Slide {
   id: string;
@@ -59,6 +61,23 @@ export default function OnboardingScreen({ onComplete }: OnboardingScreenProps) 
   const insets = useSafeAreaInsets();
   const [currentIndex, setCurrentIndex] = useState(0);
   const flatListRef = useRef<FlatList<Slide>>(null);
+  // В браузере размер слайда берётся по размеру списка, а не окна
+  const [width, setWidth] = useState(windowWidth);
+  const [webHeight, setWebHeight] = useState<number | undefined>(undefined);
+
+  const handleLayout = (event: LayoutChangeEvent) => {
+    const layout = event.nativeEvent.layout;
+    if (layout.width > 0) setWidth(layout.width);
+    if (layout.height > 0) setWebHeight(layout.height);
+  };
+
+  // react-native-web при pagingEnabled оборачивает каждый слайд, и измеренное смещение всегда 0 —
+  // scrollToIndex остаётся на первом слайде. Поэтому для веба смещение задаётся явно.
+  const getWebItemLayout = (_: ArrayLike<Slide> | null | undefined, index: number) => ({
+    length: width,
+    offset: width * index,
+    index,
+  });
 
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const contentOffsetX = event.nativeEvent.contentOffset.x;
@@ -79,7 +98,7 @@ export default function OnboardingScreen({ onComplete }: OnboardingScreenProps) 
 
   const renderSlide = ({ item }: { item: Slide }) => {
     return (
-      <View style={[styles.slideContainer, { width }]}>
+      <View style={[styles.slideContainer, { width }, isWeb && { height: webHeight }]}>
         <View style={styles.iconContainer}>
           <Text style={styles.icon}>{item.icon}</Text>
         </View>
@@ -102,6 +121,8 @@ export default function OnboardingScreen({ onComplete }: OnboardingScreenProps) 
         onScroll={handleScroll}
         scrollEventThrottle={16}
         bounces={false}
+        onLayout={isWeb ? handleLayout : undefined}
+        getItemLayout={isWeb ? getWebItemLayout : undefined}
       />
 
       <View style={styles.footer}>
@@ -129,6 +150,12 @@ export default function OnboardingScreen({ onComplete }: OnboardingScreenProps) 
           </TouchableOpacity>
         )}
       </View>
+
+      {isWeb && currentIndex < SLIDE_DATA.length - 1 && (
+        <TouchableOpacity style={styles.skipButton} onPress={onComplete} accessibilityRole="button">
+          <Text style={styles.skipButtonText}>{t('onboarding.skip')}</Text>
+        </TouchableOpacity>
+      )}
     </View>
   );
 }
@@ -217,6 +244,17 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.3,
     shadowRadius: 8,
     elevation: 4,
+  },
+  skipButton: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    padding: 8,
+  },
+  skipButtonText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: '#007AFF',
   },
   completeButtonText: {
     fontSize: 16,

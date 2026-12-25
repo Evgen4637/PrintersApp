@@ -17,6 +17,7 @@
 - Изменения иконки, заставки, ориентации, плагинов и раздела `android` в `app/app.json` сами в сборку не попадают (папка `android/` хранится в git) — править `app/android/` вручную.
 - Expo Go не используется: только development build (`npx expo run:android`), у `run:android` нет флага `-c`.
 - EAS: `npx eas-cli build --platform android --profile production` (eas-cli не добавлять в зависимости).
+- Выпуски в рабочую версию начиная с 1.0.6 — поэтапно (например, 20%), процент увеличивать вручную после проверки Android Vitals.
 - Планы — в ROADMAP.md, выполненное отмечать там.
 
 ## Проверка после правок

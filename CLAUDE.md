@@ -18,6 +18,7 @@
 - Expo Go не используется: только development build (`npx expo run:android`), у `run:android` нет флага `-c`.
 - EAS: `npx eas-cli build --platform android --profile production` (eas-cli не добавлять в зависимости).
 - Выпуски в рабочую версию начиная с 1.0.6 — поэтапно (например, 20%), процент увеличивать вручную после проверки Android Vitals.
+- Правила Firestore — в firestore.rules; при изменении в консоли Firebase обновлять файл, и наоборот. Данные мастерской доступны только пользователям, у которых users/{uid}.workspaceId равен коду мастерской.
 - Планы — в ROADMAP.md, выполненное отмечать там.
 
 ## Проверка после правок

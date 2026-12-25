@@ -1,0 +1,37 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    // Мастерская, в которой состоит текущий пользователь
+    function myWorkspace() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.workspaceId;
+    }
+
+    // Профиль: только свой
+    match /users/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
+    match /workspaces/{wsId} {
+      // Проверка существования мастерской по коду (вступление) — можно,
+      // а получить список всех мастерских — нельзя
+      allow get: if signedIn();
+      allow list: if false;
+
+      // Создать новую мастерскую (перезаписать существующую нельзя)
+      allow create: if signedIn()
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.code == wsId;
+      allow update, delete: if false;
+
+      // Данные мастерской: только её участникам
+      match /{document=**} {
+        allow read, write: if signedIn() && myWorkspace() == wsId;
+      }
+    }
+  }
+}

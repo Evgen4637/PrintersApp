@@ -331,13 +331,16 @@ function BottomNav({ currentScreen, onNavigate }: { currentScreen: ScreenName; o
         {renderTabLabel(t('tabs.dailyReport'), currentScreen === 'DailyReport')}
       </TouchableOpacity>
 
-      <TouchableOpacity 
-        style={[styles.navButton, currentScreen === 'Notes' && styles.navButtonActive]}
-        onPress={() => onNavigate('Notes')}
-      >
-        <Text style={styles.navIcon}>📝</Text>
-        {renderTabLabel(t('tabs.notes'), currentScreen === 'Notes')}
-      </TouchableOpacity>
+      {/* Задачи хранятся только на телефоне — на ПК вкладки нет */}
+      {Platform.OS !== 'web' && (
+        <TouchableOpacity 
+          style={[styles.navButton, currentScreen === 'Notes' && styles.navButtonActive]}
+          onPress={() => onNavigate('Notes')}
+        >
+          <Text style={styles.navIcon}>📝</Text>
+          {renderTabLabel(t('tabs.notes'), currentScreen === 'Notes')}
+        </TouchableOpacity>
+      )}
     </View>
   );
 }

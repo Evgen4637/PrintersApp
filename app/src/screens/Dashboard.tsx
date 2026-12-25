@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator, Alert, RefreshControl } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator, Alert, RefreshControl, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
@@ -176,11 +176,13 @@ export default function DashboardScreen({ workspaceId, onLeaveWorkspace, onNavig
           <Text style={styles.statLabel}>{t('dashboard.partsStat')}</Text>
         </View>
 
-        <View style={styles.statCard}>
-          <Text style={styles.statIcon}>📝</Text>
-          <Text style={styles.statValue}>{activeNotesCount}</Text>
-          <Text style={styles.statLabel}>{t('dashboard.notesStat')}</Text>
-        </View>
+        {Platform.OS !== 'web' && (
+          <View style={styles.statCard}>
+            <Text style={styles.statIcon}>📝</Text>
+            <Text style={styles.statValue}>{activeNotesCount}</Text>
+            <Text style={styles.statLabel}>{t('dashboard.notesStat')}</Text>
+          </View>
+        )}
       </View>
 
       {/* Перемещенные кнопки управления мастерской и сессией */}

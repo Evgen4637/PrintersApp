@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   Alert,
   TextInput,
+  Platform,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
@@ -14,6 +15,7 @@ import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system/legacy';
 import storage, { toLocalDateString } from '../services/storage';
+import { printHtml } from '../utils/webFiles';
 import { DailyReportEntry, DailyAction, ReportsHistory } from '../models/types';
 
 type TabType = 'current' | 'history';
@@ -189,8 +191,6 @@ export default function DailyReportScreen() {
         </html>
       `;
 
-      const { uri: printedUri } = await Print.printToFileAsync({ html: htmlContent });
-
       // Имя файла: report_ДД_ММ_ГГГГ.pdf или report_ДД_ММ_ГГГГ-ДД_ММ_ГГГГ.pdf для периода
       const toFileDate = (str: string) => {
         const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str.trim());
@@ -199,6 +199,14 @@ export default function DailyReportScreen() {
       const startPart = toFileDate(startDate);
       const endPart = toFileDate(endDate);
       const fileName = startPart === endPart ? `report_${startPart}.pdf` : `report_${startPart}-${endPart}.pdf`;
+
+      // В браузере — окно печати с готовым именем файла (сохранение в PDF выбирается там)
+      if (Platform.OS === 'web') {
+        await printHtml(htmlContent, fileName.replace(/\.pdf$/, ''));
+        return;
+      }
+
+      const { uri: printedUri } = await Print.printToFileAsync({ html: htmlContent });
 
       let uri = printedUri;
       if (FileSystem.cacheDirectory) {

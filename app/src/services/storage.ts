@@ -1,9 +1,11 @@
+import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
 import { db } from '../firebase';
 import i18n from '../i18n';
+import { downloadTextFile, readTextFile } from '../utils/webFiles';
 import {
   collection,
   doc,
@@ -1342,6 +1344,11 @@ class StorageService {
         exportedAt: new Date().toISOString(),
       };
 
+      if (Platform.OS === 'web') {
+        downloadTextFile('database_backup.json', JSON.stringify(data, null, 2), 'application/json');
+        return;
+      }
+
       const fileUri = FileSystem.cacheDirectory + 'database_backup.json';
       await FileSystem.writeAsStringAsync(fileUri, JSON.stringify(data, null, 2), {
         encoding: FileSystem.EncodingType.UTF8,
@@ -1374,9 +1381,11 @@ class StorageService {
       }
 
       const fileUri = result.assets[0].uri;
-      const jsonContent = await FileSystem.readAsStringAsync(fileUri, {
-        encoding: FileSystem.EncodingType.UTF8,
-      });
+      const jsonContent = Platform.OS === 'web'
+        ? await readTextFile(fileUri)
+        : await FileSystem.readAsStringAsync(fileUri, {
+            encoding: FileSystem.EncodingType.UTF8,
+          });
 
       const parsed = JSON.parse(jsonContent);
       const data = parsed.data || parsed;

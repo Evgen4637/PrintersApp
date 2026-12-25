@@ -22,6 +22,7 @@ import ForgotPasswordScreen from './src/screens/ForgotPasswordScreen';
 import WorkspaceScreen from './src/screens/WorkspaceScreen';
 import OnboardingScreen from './src/screens/OnboardingScreen';
 import { ErrorBoundary } from './src/components/ErrorBoundary';
+import WebFrame from './src/components/WebFrame';
 
 type ScreenName = 'Dashboard' | 'KnowledgeBase' | 'Locations' | 'Parts' | 'DailyReport' | 'Notes' | 'Printers';
 
@@ -184,11 +185,13 @@ function MainApp() {
   if (!user || !isSessionActive) {
     return (
       <SafeAreaProvider>
-        {authScreen === 'forgotPassword' ? (
-          <ForgotPasswordScreen onBackToAuth={() => setAuthScreen('login')} />
-        ) : (
-          <AuthScreen onNavigateToForgotPassword={() => setAuthScreen('forgotPassword')} />
-        )}
+        <WebFrame variant="form">
+          {authScreen === 'forgotPassword' ? (
+            <ForgotPasswordScreen onBackToAuth={() => setAuthScreen('login')} />
+          ) : (
+            <AuthScreen onNavigateToForgotPassword={() => setAuthScreen('forgotPassword')} />
+          )}
+        </WebFrame>
       </SafeAreaProvider>
     );
   }
@@ -197,7 +200,9 @@ function MainApp() {
   if (!workspaceId) {
     return (
       <SafeAreaProvider>
-        <WorkspaceScreen onWorkspaceSet={(id) => handleWorkspaceSet(id)} />
+        <WebFrame variant="form">
+          <WorkspaceScreen onWorkspaceSet={(id) => handleWorkspaceSet(id)} />
+        </WebFrame>
       </SafeAreaProvider>
     );
   }
@@ -206,7 +211,9 @@ function MainApp() {
   if (!hasSeenOnboarding) {
     return (
       <SafeAreaProvider>
-        <OnboardingScreen onComplete={handleOnboardingComplete} />
+        <WebFrame variant="card">
+          <OnboardingScreen onComplete={handleOnboardingComplete} />
+        </WebFrame>
       </SafeAreaProvider>
     );
   }
@@ -246,12 +253,14 @@ function MainApp() {
 
   return (
     <SafeAreaProvider>
-      <View style={styles.container}>
-        <View style={styles.content}>
-          {renderScreen()}
+      <WebFrame variant="page">
+        <View style={styles.container}>
+          <View style={styles.content}>
+            {renderScreen()}
+          </View>
+          <BottomNav currentScreen={navigation.screen} onNavigate={navigate} />
         </View>
-        <BottomNav currentScreen={navigation.screen} onNavigate={navigate} />
-      </View>
+      </WebFrame>
     </SafeAreaProvider>
   );
 }

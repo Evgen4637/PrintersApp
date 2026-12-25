@@ -34,6 +34,7 @@
   "onboarding": {
     "slide1Title": "Welcome!",
     "slide1Text": "Manage your equipment fleet, stock, and work tasks in a single convenient space.",
+    "slide1TextWeb": "Manage your equipment fleet and stock in a single convenient space.",
     "slide2Title": "Equipment Registry",
     "slide2Text": "Add devices from office MFPs to 3D printers to the database. Track their status and service history.",
     "slide3Title": "Parts Inventory",
@@ -72,7 +73,8 @@
   "tabHelp": {
     "dashboard": {
       "title": "Dashboard",
-      "message": "Operations hub for real-time monitoring of hardware status and service workflows.\n\n• Track high-level metrics for open tickets, supply levels, and device health.\n• Switch databases or facilities seamlessly if you support multiple sites.\n• Use your workshop code to sync data and collaborate with colleagues."
+      "message": "Operations hub for real-time monitoring of hardware status and service workflows.\n\n• Track high-level metrics for open tickets, supply levels, and device health.\n• Switch databases or facilities seamlessly if you support multiple sites.\n• Use your workshop code to sync data and collaborate with colleagues.",
+      "messageWeb": "Operations hub for real-time monitoring of hardware status and service workflows.\n\n• Track high-level metrics for supply levels and device health.\n• Switch databases or facilities seamlessly if you support multiple sites.\n• Use your workshop code to sync data and collaborate with colleagues."
     },
     "printers": {
       "title": "Printers",

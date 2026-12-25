@@ -152,7 +152,7 @@ export default function DashboardScreen({ workspaceId, onLeaveWorkspace, onNavig
           onPress={() =>
             Alert.alert(
               t('tabHelp.dashboard.title'),
-              t('tabHelp.dashboard.message'),
+              t(Platform.OS === 'web' ? 'tabHelp.dashboard.messageWeb' : 'tabHelp.dashboard.message'),
               [{ text: t('tabHelp.button'), style: 'default' }]
             )
           }

@@ -6,6 +6,7 @@ import {
   FlatList,
   TouchableOpacity,
   Dimensions,
+  Platform,
   NativeSyntheticEvent,
   NativeScrollEvent,
 } from 'react-native';
@@ -26,7 +27,8 @@ const SLIDE_DATA: Slide[] = [
     id: '1',
     icon: '🚀',
     titleKey: 'onboarding.slide1Title',
-    textKey: 'onboarding.slide1Text',
+    // Задач в браузере нет — на вебе текст без их упоминания
+    textKey: Platform.OS === 'web' ? 'onboarding.slide1TextWeb' : 'onboarding.slide1Text',
   },
   {
     id: '2',

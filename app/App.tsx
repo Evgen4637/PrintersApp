@@ -76,6 +76,7 @@ function MainApp() {
   };
 
   useEffect(() => {
+    if (Platform.OS === 'web') return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => backActionRef.current());
     return () => subscription.remove();
   }, []);

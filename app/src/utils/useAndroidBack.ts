@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { BackHandler } from 'react-native';
+import { BackHandler, Platform } from 'react-native';
 
 /**
  * Перехватывает системную кнопку «Назад» на Android, пока enabled === true.
@@ -11,7 +11,7 @@ export function useAndroidBack(enabled: boolean, handler: () => boolean | void):
   handlerRef.current = handler;
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || Platform.OS === 'web') return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       const result = handlerRef.current();
       return result === undefined ? true : result;

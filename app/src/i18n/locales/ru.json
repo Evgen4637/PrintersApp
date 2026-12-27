@@ -263,7 +263,7 @@
     "partNumberLabel": "Part Number *",
     "nameLabel": "Название / Описание *",
     "quantityLabel": "Количество на складе *",
-    "minQuantityLabel": "Мин. остаток (оповещение)",
+    "minQuantityLabel": "Критический остаток",
     "compatibleModels": "Совместимые модели",
     "deleteTitle": "Удаление комплектующего",
     "deleteConfirm": "Вы действительно хотите удалить эту деталь?",
@@ -291,7 +291,8 @@
     "selectCompatibleModelsDefault": "Выберите совместимые модели",
     "selectBrandFirstHelp": "Пожалуйста, сначала выберите бренд в форме.",
     "noModelsForBrand": "Нет доступных моделей для бренда \"{{brand}}\"",
-    "noBuilding": "Без здания"
+    "noBuilding": "Без здания",
+    "minQuantityHint": "При остатке, равном этому числу или ниже, деталь появится в критических остатках на главной"
   },
   "kb": {
     "title": "База знаний",

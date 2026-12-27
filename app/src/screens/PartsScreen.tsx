@@ -21,6 +21,7 @@ import storage, { isPartsCommitError } from '../services/storage';
 import { Ionicons } from '@expo/vector-icons';
 import { ensureImmersiveMode } from '../utils/useImmersiveMode';
 import { newestFirst } from '../utils/newestFirst';
+import { DEFAULT_MIN_QUANTITY, getMinQuantity } from '../utils/stock';
 import { Part, PrinterModel, InventoryLocation, BrandItem } from '../models/types';
 import BrandSelector from '../components/BrandSelector';
 import NewLocationButton from '../components/NewLocationButton';
@@ -48,6 +49,7 @@ export default function PartsScreen({ initialPartId }: { initialPartId?: string 
   const [partNumber, setPartNumber] = useState('');
   const [description, setDescription] = useState('');
   const [quantity, setQuantity] = useState('0');
+  const [minQuantity, setMinQuantity] = useState(String(DEFAULT_MIN_QUANTITY));
   const [selectedLocation, setSelectedLocation] = useState<{building: string; room: string} | null>(null);
   const [selectedModelIds, setSelectedModelIds] = useState<string[]>([]);
   const [showLocationPicker, setShowLocationPicker] = useState(false);
@@ -211,6 +213,7 @@ export default function PartsScreen({ initialPartId }: { initialPartId?: string 
     setPartNumber('');
     setDescription('');
     setQuantity('0');
+    setMinQuantity(String(DEFAULT_MIN_QUANTITY));
     setSelectedLocation(null);
     setSelectedModelIds([]);
     setEditingPart(null);
@@ -227,6 +230,7 @@ export default function PartsScreen({ initialPartId }: { initialPartId?: string 
     setPartNumber(part.partNumber);
     setDescription(part.description);
     setQuantity(part.quantity.toString());
+    setMinQuantity(String(getMinQuantity(part)));
     setSelectedLocation(part.location ? { building: part.location.building, room: part.location.room } : null);
     // Нормализация: если в старых данных хранятся имена моделей вместо ID — маппим обратно на ID
     const normalizedModelIds = (part.compatibleModels || []).map(idOrName => {
@@ -315,15 +319,20 @@ export default function PartsScreen({ initialPartId }: { initialPartId?: string 
         brand: selectedBrand.trim(),
         compatibleModels: selectedModelIds,
         quantity: qty,
+        minQuantity: parseInt(minQuantity, 10),
         location,
       };
 
       if (mode === 'add') {
         await storage.addPart(partData);
       } else if (editingPart) {
-        // Количество не менялось — не отправляем его, чтобы не затереть списание с другого устройства
-        const { quantity: newQuantity, ...otherData } = partData;
-        await storage.updatePart(editingPart.id, newQuantity === editingPart.quantity ? otherData : partData);
+        // Количество и критический остаток не менялись — не отправляем их, чтобы не затереть изменения с другого устройства
+        const { quantity: newQuantity, minQuantity: newMin, ...otherData } = partData;
+        await storage.updatePart(editingPart.id, {
+          ...otherData,
+          ...(newQuantity !== editingPart.quantity && { quantity: newQuantity }),
+          ...(newMin !== getMinQuantity(editingPart) && { minQuantity: newMin }),
+        });
       }
 
       await loadData();
@@ -455,6 +464,20 @@ export default function PartsScreen({ initialPartId }: { initialPartId?: string 
                 }}
                 keyboardType="numeric"
               />
+            </View>
+
+            <View style={styles.formGroup}>
+              <Text style={styles.label}>{t('parts.minQuantityLabel')}</Text>
+              <TextInput
+                style={styles.input}
+                value={minQuantity}
+                onChangeText={(text) => {
+                  const cleaned = text.replace(/^0+(\d)/, '$1').replace(/[^0-9]/g, '');
+                  setMinQuantity(cleaned === '' ? '0' : cleaned);
+                }}
+                keyboardType="numeric"
+              />
+              <Text style={styles.helpText}>{t('parts.minQuantityHint')}</Text>
             </View>
 
             <View style={styles.formGroup}>
@@ -771,7 +794,7 @@ export default function PartsScreen({ initialPartId }: { initialPartId?: string 
                   <Text style={styles.quantityText}>
                     {t('parts.quantityText', { count: item.quantity })}
                   </Text>
-                  {item.minQuantity && (
+                  {item.minQuantity != null && (
                     <Text style={styles.minQuantityText}>{t('parts.minQuantityText', { min: item.minQuantity })}</Text>
                   )}
                 </View>

@@ -263,7 +263,7 @@
     "partNumberLabel": "Part Number *",
     "nameLabel": "Name / Description *",
     "quantityLabel": "Quantity in stock *",
-    "minQuantityLabel": "Min stock alert",
+    "minQuantityLabel": "Critical stock level",
     "compatibleModels": "Compatible models",
     "deleteTitle": "Delete part",
     "deleteConfirm": "Are you sure you want to delete this part?",
@@ -291,7 +291,8 @@
     "selectCompatibleModelsDefault": "Select compatible models",
     "selectBrandFirstHelp": "Please select a brand in the form first.",
     "noModelsForBrand": "No models available for brand \"{{brand}}\"",
-    "noBuilding": "No building"
+    "noBuilding": "No building",
+    "minQuantityHint": "When stock is at or below this number, the part appears in critical stock on the home screen"
   },
   "kb": {
     "title": "Knowledge Base",

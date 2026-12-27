@@ -18,6 +18,7 @@ import storage, { isPartsCommitError } from '../services/storage';
 import { Ionicons } from '@expo/vector-icons';
 import { ensureImmersiveMode } from '../utils/useImmersiveMode';
 import { newestFirst } from '../utils/newestFirst';
+import { DEFAULT_MIN_QUANTITY, getMinQuantity } from '../utils/stock';
 import { KnowledgeBaseEntry, Part, PrinterModel, BrandItem } from '../models/types';
 import BrandSelector from '../components/BrandSelector';
 import NewLocationButton from '../components/NewLocationButton';
@@ -48,6 +49,7 @@ export default function KnowledgeBaseScreen() {
   const [partNumber, setPartNumber] = useState('');
   const [partDescription, setPartDescription] = useState('');
   const [partQuantity, setPartQuantity] = useState('0');
+  const [partMinQuantity, setPartMinQuantity] = useState(String(DEFAULT_MIN_QUANTITY));
   const [selectedPartLocation, setSelectedPartLocation] = useState<{building: string; room: string} | null>(null);
   const [selectedPartModelIds, setSelectedPartModelIds] = useState<string[]>([]);
   const [showPartLocationPicker, setShowPartLocationPicker] = useState(false);
@@ -357,6 +359,7 @@ export default function KnowledgeBaseScreen() {
       setPartNumber(part.partNumber);
       setPartDescription(part.description);
       setPartQuantity(part.quantity.toString());
+      setPartMinQuantity(String(getMinQuantity(part)));
       setSelectedPartLocation(part.location ? { building: part.location.building, room: part.location.room } : null);
       setSelectedPartModelIds(part.compatibleModels);
       setPartEditorMode('edit');
@@ -365,6 +368,7 @@ export default function KnowledgeBaseScreen() {
       setPartNumber('');
       setPartDescription('');
       setPartQuantity('0');
+      setPartMinQuantity(String(DEFAULT_MIN_QUANTITY));
       setSelectedPartLocation(null);
       setSelectedPartModelIds([]);
       setPartEditorMode('add');
@@ -460,6 +464,7 @@ export default function KnowledgeBaseScreen() {
         brand: selectedBrand || undefined,
         compatibleModels: selectedPartModelIds,
         quantity: qty,
+        minQuantity: parseInt(partMinQuantity, 10),
         location,
       };
 
@@ -467,9 +472,13 @@ export default function KnowledgeBaseScreen() {
       if (partEditorMode === 'add') {
         newPart = await storage.addPart(partData);
       } else if (editingPart) {
-        // Количество не менялось — не отправляем его, чтобы не затереть списание с другого устройства
-        const { quantity: newQuantity, ...otherData } = partData;
-        newPart = await storage.updatePart(editingPart.id, newQuantity === editingPart.quantity ? otherData : partData);
+        // Количество и критический остаток не менялись — не отправляем их, чтобы не затереть изменения с другого устройства
+        const { quantity: newQuantity, minQuantity: newMin, ...otherData } = partData;
+        newPart = await storage.updatePart(editingPart.id, {
+          ...otherData,
+          ...(newQuantity !== editingPart.quantity && { quantity: newQuantity }),
+          ...(newMin !== getMinQuantity(editingPart) && { minQuantity: newMin }),
+        });
       } else {
         return;
       }
@@ -1222,6 +1231,20 @@ export default function KnowledgeBaseScreen() {
                     }}
                     keyboardType="numeric"
                   />
+                </View>
+
+                <View style={styles.formGroup}>
+                  <Text style={styles.label}>{t('parts.minQuantityLabel')}</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={partMinQuantity}
+                    onChangeText={(text) => {
+                      const cleaned = text.replace(/^0+(\d)/, '$1').replace(/[^0-9]/g, '');
+                      setPartMinQuantity(cleaned === '' ? '0' : cleaned);
+                    }}
+                    keyboardType="numeric"
+                  />
+                  <Text style={styles.helpText}>{t('parts.minQuantityHint')}</Text>
                 </View>
 
                 <View style={styles.formGroup}>

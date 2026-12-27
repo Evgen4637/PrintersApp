@@ -10,6 +10,7 @@ import storage from '../services/storage';
 import Constants from 'expo-constants';
 import { Ionicons } from '@expo/vector-icons';
 import { Printer, PrinterModel, Part } from '../models/types';
+import { getMinQuantity, isLowStock } from '../utils/stock';
 
 const APP_VERSION = Constants.expoConfig?.version || '1.0.1';
 
@@ -80,7 +81,7 @@ export default function DashboardScreen({ workspaceId, onLeaveWorkspace, onNavig
       setActiveNotesCount(notes.filter(n => !n.completed).length);
       
       // Все комплектующие с низким остатком, сначала самые малые остатки
-      const lowStock = parts.filter(p => p.quantity <= (p.minQuantity || 2));
+      const lowStock = parts.filter(isLowStock);
       setLowStockParts(lowStock.sort((a, b) => a.quantity - b.quantity || a.partNumber.localeCompare(b.partNumber)));
       
       setFleet(groupFleet(printers, models));
@@ -275,7 +276,7 @@ export default function DashboardScreen({ workspaceId, onLeaveWorkspace, onNavig
                   <Text style={styles.widgetItemDesc} numberOfLines={1}>{part.description}</Text>
                 </View>
                 <Text style={styles.widgetItemAlert}>
-                  {t('dashboard.stockRemaining', { count: part.quantity, min: part.minQuantity || 2 })}
+                  {t('dashboard.stockRemaining', { count: part.quantity, min: getMinQuantity(part) })}
                 </Text>
               </TouchableOpacity>
             ))}

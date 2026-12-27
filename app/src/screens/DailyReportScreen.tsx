@@ -125,31 +125,29 @@ export default function DailyReportScreen() {
       currentReport.forEach((entries, printerName) => {
         const printer = allPrinters.find(p => p.name.toLowerCase() === printerName.toLowerCase());
         const model = printer ? allModels.find(m => m.id === printer.modelId) : null;
-        const modelName = model ? model.name : '—';
-        const locationText = printer?.location
+        const isManual = printerName === MANUAL_ADJUSTMENT_GROUP;
+        const modelName = isManual ? '' : model ? model.name : '—';
+        const locationText = isManual ? '' : printer?.location
           ? [printer.location.building, printer.location.room].map(s => (s || '').trim()).filter(Boolean).join(', ') || '—'
           : '—';
 
         entries.forEach(entry => {
           entry.actions.filter(action => !isExcluded(action)).forEach(action => {
             totalActionsCount++;
-            const formattedDateStr = action.timestamp
-              ? new Date(action.timestamp).toLocaleDateString(locale, {
-                  day: '2-digit',
-                  month: '2-digit',
-                  year: 'numeric',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })
-              : '';
+            const [year, month, day] = action.timestamp ? toLocalDateString(new Date(action.timestamp)).split('-') : [];
+            const dateText = day ? `${day}.${month}.${year}` : '';
+            const writeOff = isWriteOff(action);
+            // Название хранится как «номер - описание»
+            const partText = writeOff ? action.partName!.replace(' - ', ' — ') : t('dailyReport.noWriteOff');
 
             rowsHtml += `
               <tr>
-                <td style="padding: 8px; border: 1px solid #ddd;">${formattedDateStr}</td>
+                <td style="padding: 8px; border: 1px solid #ddd;">${dateText}</td>
                 <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold;">${groupTitle(printerName)}</td>
                 <td style="padding: 8px; border: 1px solid #ddd;">${modelName}</td>
                 <td style="padding: 8px; border: 1px solid #ddd;">${locationText}</td>
-                <td style="padding: 8px; border: 1px solid #ddd;">${isWriteOff(action) ? `${action.partName} (x${action.quantity})` : t('dailyReport.noWriteOff')}</td>
+                <td style="padding: 8px; border: 1px solid #ddd;">${partText}</td>
+                <td style="padding: 8px; border: 1px solid #ddd;">${writeOff ? action.quantity : ''}</td>
               </tr>
             `;
           });
@@ -182,11 +180,12 @@ export default function DailyReportScreen() {
             <table>
               <thead>
                 <tr>
-                  <th>${t('dailyReport.colDateTime')}</th>
+                  <th>${t('dailyReport.colDate')}</th>
                   <th>${t('dailyReport.colPrinterName')}</th>
                   <th>${t('dailyReport.colModel')}</th>
-                  <th>${t('dailyReport.colLocation')}</th>
-                  <th>${t('dailyReport.colParts')}</th>
+                  <th>${t('dailyReport.colPlacement')}</th>
+                  <th>${t('dailyReport.colPart')}</th>
+                  <th>${t('dailyReport.colQuantity')}</th>
                 </tr>
               </thead>
               <tbody>

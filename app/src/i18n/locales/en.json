@@ -411,12 +411,9 @@
     "fromPeriod": "from",
     "toPeriod": "to",
     "totalRecordsLabel": "Total entries:",
-    "colDateTime": "Date / Time",
     "colPrinterName": "Printer Name",
     "colModel": "Model",
-    "colLocation": "Location",
     "colActions": "Completed Work",
-    "colParts": "Parts / Deductions",
     "generatedAt": "Generated:",
     "maintenanceAction": "Maintenance",
     "deleteLogError": "Failed to delete entry",
@@ -433,7 +430,11 @@
     "deleteManualText": "The manual adjustment entry will be deleted. The stock will not change.",
     "deleteSavedText": "The entry will be deleted from the saved report. The stock will not change.",
     "deleteNoPartText": "The entry will be deleted. It has no written-off parts, so the stock will not change.",
-    "deleteMissingPartText": "The write-off will be cancelled, but {{part}} is no longer in the database, so the stock will not change."
+    "deleteMissingPartText": "The write-off will be cancelled, but {{part}} is no longer in the database, so the stock will not change.",
+    "colDate": "Date",
+    "colPlacement": "Placement",
+    "colPart": "Part",
+    "colQuantity": "Quantity"
   },
   "notes": {
     "title": "Tasks",

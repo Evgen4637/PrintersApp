@@ -17,6 +17,7 @@ import { useTranslation } from 'react-i18next';
 import storage from '../services/storage';
 import { Ionicons } from '@expo/vector-icons';
 import { ensureImmersiveMode } from '../utils/useImmersiveMode';
+import { newestFirst } from '../utils/newestFirst';
 import { KnowledgeBaseEntry, Part, PrinterModel, BrandItem } from '../models/types';
 import BrandSelector from '../components/BrandSelector';
 import NewLocationButton from '../components/NewLocationButton';
@@ -574,7 +575,7 @@ export default function KnowledgeBaseScreen() {
     return [t('common.all'), ...available];
   };
 
-  const filteredEntries = entries.filter(entry => {
+  const filteredEntries = newestFirst(entries).filter(entry => {
     const matchesSearch =
       entry.errorCode.toLowerCase().includes(searchQuery.toLowerCase()) ||
       entry.title.toLowerCase().includes(searchQuery.toLowerCase());

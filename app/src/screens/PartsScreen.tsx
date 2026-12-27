@@ -20,6 +20,7 @@ import { webFormCard, webModalTitle } from '../utils/webDialogs';
 import storage from '../services/storage';
 import { Ionicons } from '@expo/vector-icons';
 import { ensureImmersiveMode } from '../utils/useImmersiveMode';
+import { newestFirst } from '../utils/newestFirst';
 import { Part, PrinterModel, InventoryLocation, BrandItem } from '../models/types';
 import BrandSelector from '../components/BrandSelector';
 import NewLocationButton from '../components/NewLocationButton';
@@ -357,7 +358,7 @@ export default function PartsScreen({ initialPartId }: { initialPartId?: string 
     return `${location.building}, ${location.room}`;
   };
 
-  const filteredParts = parts.filter(part => {
+  const filteredParts = newestFirst(parts).filter(part => {
     const matchesSearch =
       part.partNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
       part.description.toLowerCase().includes(searchQuery.toLowerCase()) ||

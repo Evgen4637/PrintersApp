@@ -23,6 +23,9 @@ import { DailyReportEntry, DailyAction, ReportsHistory } from '../models/types';
 
 type TabType = 'current' | 'history';
 
+// ГГГГ-ММ-ДД → ДД.ММ.ГГГГ
+const toDisplayDate = (date: string) => date.split('-').reverse().join('.');
+
 // Действия, которые учитываются в итогах и PDF (галочка «учитывать» не снята)
 const countIncluded = (entries: DailyReportEntry[]) =>
   entries.reduce((sum, entry) => sum + entry.actions.filter(action => !isExcluded(action)).length, 0);
@@ -134,8 +137,7 @@ export default function DailyReportScreen() {
         entries.forEach(entry => {
           entry.actions.filter(action => !isExcluded(action)).forEach(action => {
             totalActionsCount++;
-            const [year, month, day] = action.timestamp ? toLocalDateString(new Date(action.timestamp)).split('-') : [];
-            const dateText = day ? `${day}.${month}.${year}` : '';
+            const dateText = action.timestamp ? toDisplayDate(toLocalDateString(new Date(action.timestamp))) : '';
             const writeOff = isWriteOff(action);
             // Название хранится как «номер - описание»
             const partText = writeOff ? action.partName!.replace(' - ', ' — ') : t('dailyReport.noWriteOff');
@@ -174,7 +176,7 @@ export default function DailyReportScreen() {
           <body>
             <h1>${t('dailyReport.pdfTitle')}</h1>
             <div class="period">
-              <strong>${t('dailyReport.periodLabel')}</strong> ${t('dailyReport.fromPeriod')} ${startDate} ${t('dailyReport.toPeriod')} ${endDate} | 
+              <strong>${t('dailyReport.periodLabel')}</strong> ${t('dailyReport.fromPeriod')} ${toDisplayDate(startDate)} ${t('dailyReport.toPeriod')} ${toDisplayDate(endDate)} | 
               <strong>${t('dailyReport.totalRecordsLabel')}</strong> ${totalActionsCount}
             </div>
             <table>

@@ -51,14 +51,10 @@ const groupFleet = (printers: Printer[], models: PrinterModel[]): FleetBrand[] =
 interface DashboardProps {
   workspaceId?: string | null;
   onLeaveWorkspace?: () => void;
-  onNavigate: (
-    screen: 'Dashboard' | 'KnowledgeBase' | 'Locations' | 'Parts' | 'DailyReport' | 'Notes' | 'Printers',
-    params?: Record<string, unknown>
-  ) => void;
   navigation?: any;
 }
 
-export default function DashboardScreen({ workspaceId, onLeaveWorkspace, onNavigate, navigation }: DashboardProps) {
+export default function DashboardScreen({ workspaceId, onLeaveWorkspace, navigation }: DashboardProps) {
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   const [loading, setLoading] = useState(true);
@@ -277,17 +273,6 @@ export default function DashboardScreen({ workspaceId, onLeaveWorkspace, onNavig
           <Text style={styles.buttonText}>{t('dashboard.importDb')}</Text>
         </TouchableOpacity>
       </View>
-
-      <TouchableOpacity 
-        style={styles.dailyReportButton}
-        onPress={() => onNavigate('DailyReport')}
-      >
-        <Text style={styles.dailyReportIcon}>📋</Text>
-        <View style={styles.dailyReportTextContainer}>
-          <Text style={styles.dailyReportText}>{t('dashboard.dailyReportTitle')}</Text>
-          <Text style={styles.dailyReportSubtext}>{t('dashboard.dailyReportSubtext')}</Text>
-        </View>
-      </TouchableOpacity>
 
       {/* Виджет: Критические остатки */}
       {criticalStock.length > 0 && (
@@ -516,37 +501,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontWeight: '600',
     color: '#333',
-  },
-  dailyReportButton: {
-    flexDirection: 'row',
-    backgroundColor: '#FF5722',
-    marginHorizontal: 16,
-    marginVertical: 10,
-    padding: 14,
-    borderRadius: 10,
-    alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.12,
-    shadowRadius: 4,
-    elevation: 3,
-  },
-  dailyReportIcon: {
-    fontSize: 26,
-    marginRight: 10,
-  },
-  dailyReportTextContainer: {
-    flex: 1,
-  },
-  dailyReportText: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: 'white',
-  },
-  dailyReportSubtext: {
-    fontSize: 12,
-    color: 'rgba(255, 255, 255, 0.85)',
-    marginTop: 2,
   },
   widgetCard: {
     backgroundColor: 'white',

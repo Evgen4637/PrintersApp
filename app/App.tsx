@@ -225,7 +225,6 @@ function MainApp() {
           <DashboardScreen
             workspaceId={workspaceId}
             onLeaveWorkspace={() => handleWorkspaceSet(null)}
-            onNavigate={navigate}
           />
         );
       case 'KnowledgeBase':
@@ -245,7 +244,6 @@ function MainApp() {
           <DashboardScreen
             workspaceId={workspaceId}
             onLeaveWorkspace={() => handleWorkspaceSet(null)}
-            onNavigate={navigate}
           />
         );
     }

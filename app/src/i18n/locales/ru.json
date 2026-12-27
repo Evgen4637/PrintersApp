@@ -163,8 +163,6 @@
     "databaseSection": "База данных",
     "exportDb": "Экспортировать",
     "importDb": "Импортировать",
-    "dailyReportTitle": "ОТЧЕТ ДНЯ",
-    "dailyReportSubtext": "Завершить рабочий день и выгрузить историю",
     "lowStockTitle": "⚠️ Критические остатки деталей",
     "stockRemaining": "Остаток: {{count}} (мин: {{min}})",
     "dbRestored": "База данных успешно восстановлена. Перезапустите приложение.",

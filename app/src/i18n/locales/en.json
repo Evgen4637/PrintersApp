@@ -163,8 +163,6 @@
     "databaseSection": "Database",
     "exportDb": "Export",
     "importDb": "Import",
-    "dailyReportTitle": "DAILY REPORT",
-    "dailyReportSubtext": "Finish work day and export history",
     "lowStockTitle": "⚠️ Low stock parts",
     "stockRemaining": "Stock: {{count}} (min: {{min}})",
     "dbRestored": "Database successfully restored. Please restart the app.",

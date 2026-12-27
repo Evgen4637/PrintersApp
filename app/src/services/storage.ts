@@ -1414,7 +1414,6 @@ class StorageService {
                         partId: '',
                         partName: 'без списания',
                         quantityDeducted: 0,
-                        excluded: Boolean(removedItem?.excluded),
                       }),
                     },
                   ]);

@@ -101,7 +101,7 @@ export interface DailyAction {
   description: string;
   timestamp: string;
   printerName?: string;
-  excluded?: boolean; // не учитывать в отчёте (на остаток не влияет)
+  excluded?: boolean; // не учитывать в отчёте (на остаток не влияет); не задано — см. isExcluded
   // Только в отчёте за период: откуда запись — журнал принтера, корректировка остатка, дневной отчёт, завершённый день
   source?: 'log' | 'movement' | 'daily' | 'history';
   sourceId?: string; // id документа

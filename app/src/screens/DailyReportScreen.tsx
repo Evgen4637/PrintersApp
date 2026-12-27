@@ -18,13 +18,14 @@ import * as FileSystem from 'expo-file-system/legacy';
 import storage, { isPartsCommitError, toLocalDateString, MANUAL_ADJUSTMENT_GROUP } from '../services/storage';
 import DateField from '../components/DateField';
 import { printHtml } from '../utils/webFiles';
+import { isExcluded, isWriteOff } from '../utils/reportActions';
 import { DailyReportEntry, DailyAction, ReportsHistory } from '../models/types';
 
 type TabType = 'current' | 'history';
 
 // Действия, которые учитываются в итогах и PDF (галочка «учитывать» не снята)
 const countIncluded = (entries: DailyReportEntry[]) =>
-  entries.reduce((sum, entry) => sum + entry.actions.filter(action => !action.excluded).length, 0);
+  entries.reduce((sum, entry) => sum + entry.actions.filter(action => !isExcluded(action)).length, 0);
 
 export default function DailyReportScreen() {
   const { t, i18n } = useTranslation();
@@ -130,9 +131,8 @@ export default function DailyReportScreen() {
           : '—';
 
         entries.forEach(entry => {
-          entry.actions.filter(action => !action.excluded).forEach(action => {
+          entry.actions.filter(action => !isExcluded(action)).forEach(action => {
             totalActionsCount++;
-            const isWriteOff = action.quantity > 0 && action.partName && action.partName !== 'без списания';
             const formattedDateStr = action.timestamp
               ? new Date(action.timestamp).toLocaleDateString(locale, {
                   day: '2-digit',
@@ -149,7 +149,7 @@ export default function DailyReportScreen() {
                 <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold;">${groupTitle(printerName)}</td>
                 <td style="padding: 8px; border: 1px solid #ddd;">${modelName}</td>
                 <td style="padding: 8px; border: 1px solid #ddd;">${locationText}</td>
-                <td style="padding: 8px; border: 1px solid #ddd;">${isWriteOff ? `${action.partName} (x${action.quantity})` : t('dailyReport.noWriteOff')}</td>
+                <td style="padding: 8px; border: 1px solid #ddd;">${isWriteOff(action) ? `${action.partName} (x${action.quantity})` : t('dailyReport.noWriteOff')}</td>
               </tr>
             `;
           });
@@ -289,7 +289,7 @@ export default function DailyReportScreen() {
     if (savingAction !== null) return;
     setSavingAction(actionKey(action));
     try {
-      await storage.setReportActionExcluded(action, !action.excluded);
+      await storage.setReportActionExcluded(action, !isExcluded(action));
       await refreshAfterChange();
     } catch (error) {
       showActionError(error, t('dailyReport.changeError'));
@@ -327,7 +327,7 @@ export default function DailyReportScreen() {
   };
 
   const renderAction = (action: DailyAction, actionIndex: number, printerName: string) => {
-    const isWriteOff = action.quantity > 0 && action.partName && action.partName !== 'без списания';
+    const excluded = isExcluded(action);
     const displayPrinter = printerName && printerName !== 'Не указан' ? printerName : (action.printerName || 'Не указан');
 
     const isManual = printerName === MANUAL_ADJUSTMENT_GROUP;
@@ -341,9 +341,9 @@ export default function DailyReportScreen() {
       : isTaskEntry ? action.description!.trim() : 'Обслуживание';
 
     return (
-      <View key={`${action.id || action.timestamp || 'action'}_${actionIndex}`} style={[styles.actionItem, action.excluded && styles.actionItemExcluded]}>
+      <View key={`${action.id || action.timestamp || 'action'}_${actionIndex}`} style={[styles.actionItem, excluded && styles.actionItemExcluded]}>
         <View style={styles.actionHeader}>
-          <Text style={[styles.actionType, action.excluded && styles.excludedText]}>{titleText}</Text>
+          <Text style={[styles.actionType, excluded && styles.excludedText]}>{titleText}</Text>
           <View style={styles.actionRightHeader}>
             <Text style={styles.actionTime}>
               {new Date(action.timestamp).toLocaleString('ru-RU', {
@@ -358,12 +358,12 @@ export default function DailyReportScreen() {
           </View>
         </View>
         {!isManual && (
-          <Text style={[styles.actionPrinter, action.excluded && styles.excludedText]}>
+          <Text style={[styles.actionPrinter, excluded && styles.excludedText]}>
             {t('dailyReport.printerLabel', { printer: displayPrinter })}
           </Text>
         )}
-        <Text style={[styles.actionPart, action.excluded && styles.excludedText]}>
-          {t('dailyReport.partLabel', { part: isWriteOff ? `${action.partName} (x${action.quantity})` : t('dailyReport.noWriteOff') })}
+        <Text style={[styles.actionPart, excluded && styles.excludedText]}>
+          {t('dailyReport.partLabel', { part: isWriteOff(action) ? `${action.partName} (x${action.quantity})` : t('dailyReport.noWriteOff') })}
         </Text>
         <TouchableOpacity
           style={[styles.includeRow, savingAction === actionKey(action) && styles.includeRowSaving]}
@@ -371,11 +371,11 @@ export default function DailyReportScreen() {
           disabled={savingAction !== null}
         >
           <Ionicons
-            name={action.excluded ? 'square-outline' : 'checkbox'}
+            name={excluded ? 'square-outline' : 'checkbox'}
             size={20}
-            color={action.excluded ? '#999' : '#4CAF50'}
+            color={excluded ? '#999' : '#4CAF50'}
           />
-          <Text style={[styles.includeText, action.excluded && styles.excludedText]}>{t('dailyReport.include')}</Text>
+          <Text style={[styles.includeText, excluded && styles.excludedText]}>{t('dailyReport.include')}</Text>
         </TouchableOpacity>
       </View>
     );
@@ -510,7 +510,7 @@ export default function DailyReportScreen() {
                       <Text style={styles.historyPrinterName}>{entry.printerName}</Text>
                       {entry.actions.map((action, idx) => (
                         <View key={`${action.id || action.timestamp || 'act'}_${idx}`} style={styles.historyActionItem}>
-                          <Text style={[styles.historyActionText, action.excluded && styles.excludedText]}>
+                          <Text style={[styles.historyActionText, isExcluded(action) && styles.excludedText]}>
                             {action.description || 'Обслуживание'} ({action.partName && action.partName !== 'без списания' ? `${action.partName} x${action.quantity}` : t('dailyReport.noWriteOff')})
                           </Text>
                         </View>

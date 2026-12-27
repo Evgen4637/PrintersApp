@@ -16,6 +16,8 @@ import {
   updateDoc,
   deleteDoc,
   onSnapshot,
+  query,
+  where,
   runTransaction,
   Transaction,
   DocumentReference,
@@ -32,6 +34,7 @@ import {
   ReportsHistory,
   BrandItem,
   PrinterLog,
+  StockMovement,
 } from '../models/types';
 
 export interface LocationItem {
@@ -52,8 +55,8 @@ export class PartsCommitError extends Error {
 
 // Изменение количества детали не выполнено из-за отсутствия связи с сервером (транзакция требует сети)
 export class PartQuantityOfflineError extends PartsCommitError {
-  constructor() {
-    super(i18n.t('common.partQuantityOffline'));
+  constructor(message?: string) {
+    super(message || i18n.t('common.partQuantityOffline'));
     this.name = 'PartQuantityOfflineError';
   }
 }
@@ -78,6 +81,9 @@ export const isPartsCommitError = (error: unknown): error is PartsCommitError =>
 
 // Изменение количества детали (delta > 0 — возврат, delta < 0 — списание)
 type PartDelta = { partId: string; delta: number };
+
+// Ручное изменение детали: новое количество вместе с остальными полями карточки или удаление (remove)
+type PartAdjustment = { partId: string; quantity: number; data?: Partial<Part>; remove?: boolean };
 
 // Запись, выполняемая вместе с изменением количества деталей
 type WriteOp =
@@ -114,7 +120,11 @@ const STORAGE_KEYS = {
   LOCATIONS: 'locations',
   BRANDS: 'brands',
   PRINTER_LOGS: 'printer_logs',
+  STOCK_MOVEMENTS: 'stock_movements',
 };
+
+// Ключ группы ручных корректировок в отчёте за период (вместо имени принтера)
+export const MANUAL_ADJUSTMENT_GROUP = '__manual_adjustment__';
 
 const NOTES_LOCAL_KEY = '@notes_data';
 
@@ -230,6 +240,12 @@ export const toLocalDateString = (date: Date = new Date()): string => {
   const m = String(date.getMonth() + 1).padStart(2, '0');
   const d = String(date.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+};
+
+/** YYYY-MM-DD как местная дата (new Date('YYYY-MM-DD') трактует строку как UTC). */
+export const parseLocalDate = (str: string): Date => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str.trim());
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(NaN);
 };
 
 /** Точное совпадение текста без учёта регистра и пробелов по краям; пустые строки не совпадают. */
@@ -573,7 +589,15 @@ class StorageService {
     return this.add<Part>(STORAGE_KEYS.PARTS, part as Part);
   }
 
+  // Если передано количество, оно меняется транзакцией вместе с записью о корректировке (нужна сеть)
   async updatePart(id: string, updates: Partial<Part>): Promise<Part | null> {
+    if (updates.quantity !== undefined) {
+      const { quantity, ...data } = updates;
+      return this.enqueueWrite(async () => {
+        await this._commitPartsChange([], [], { partId: id, quantity, data: sanitizeData(data) });
+        return parts.find(p => p.id === id) || null;
+      });
+    }
     return this.update<Part>(STORAGE_KEYS.PARTS, id, updates);
   }
 
@@ -594,8 +618,13 @@ class StorageService {
   // Изменение количества нескольких деталей и связанные записи (история, отчёт) — одной транзакцией Firestore:
   // всё или ничего. Сначала читаются все детали, потом выполняются записи; количество не уходит ниже 0.
   // Транзакция используется всегда, даже без деталей: без сети — одно и то же сообщение, а не зависание до появления связи.
+  // adjustment — ручная правка или удаление детали: в той же транзакции пишется движение в stock_movements.
   // Возвращает новые количества по id деталей.
-  private async _commitPartsChange(deltas: PartDelta[], ops: WriteOp[]): Promise<Map<string, number>> {
+  private async _commitPartsChange(
+    deltas: PartDelta[],
+    ops: WriteOp[],
+    adjustment?: PartAdjustment
+  ): Promise<Map<string, number>> {
     await assertWorkspaceReady();
 
     const totals = new Map<string, number>();
@@ -605,6 +634,7 @@ class StorageService {
     }
 
     const partsCollection = getWorkspaceCollectionRef(STORAGE_KEYS.PARTS);
+    const movementId = generateId();
     let result: Map<string, number>;
     try {
       result = await runTransaction(db, async (transaction: Transaction) => {
@@ -613,6 +643,9 @@ class StorageService {
         for (const partId of totals.keys()) {
           snapshots.push({ partId, snap: await transaction.get(doc(partsCollection, partId)) });
         }
+        const adjustedSnap = adjustment
+          ? await transaction.get(doc(partsCollection, adjustment.partId))
+          : null;
 
         // 2. Записи
         const now = new Date().toISOString();
@@ -623,6 +656,33 @@ class StorageService {
           const newQuantity = Math.max(0, current + (totals.get(partId) || 0));
           transaction.update(snap.ref, { quantity: newQuantity, updatedAt: now });
           newQuantities.set(partId, newQuantity);
+        }
+        if (adjustment && adjustedSnap?.exists()) {
+          const partData = { ...adjustedSnap.data(), ...adjustment.data } as Part;
+          const before = Number(adjustedSnap.data().quantity) || 0;
+          const after = adjustment.remove ? 0 : Math.max(0, adjustment.quantity);
+          if (adjustment.remove) {
+            transaction.delete(adjustedSnap.ref);
+          } else {
+            transaction.update(adjustedSnap.ref, { ...adjustment.data, quantity: after, updatedAt: now });
+            newQuantities.set(adjustment.partId, after);
+          }
+          if (before !== after) {
+            const movement: StockMovement = {
+              id: movementId,
+              type: after < before ? 'adjustment_minus' : 'adjustment_plus',
+              reason: adjustment.remove ? 'delete' : 'edit',
+              partId: adjustment.partId,
+              partName: [partData.partNumber, partData.description].filter(Boolean).join(' - '),
+              quantity: Math.abs(after - before),
+              before,
+              after,
+              date: now,
+            };
+            transaction.set(doc(getWorkspaceCollectionRef(STORAGE_KEYS.STOCK_MOVEMENTS), movementId), movement);
+          }
+        } else if (adjustment && !adjustment.remove) {
+          throw new Error(`Part ${adjustment.partId} not found`);
         }
         for (const op of ops) {
           if (op.kind === 'set') {
@@ -639,7 +699,7 @@ class StorageService {
     } catch (error) {
       console.error('[storage.ts:_commitPartsChange] Transaction failed:', error);
       if (isNetworkError(error)) {
-        throw new PartQuantityOfflineError();
+        throw new PartQuantityOfflineError(adjustment ? i18n.t('common.stockOffline') : undefined);
       }
       throw new PartsCommitError();
     }
@@ -648,6 +708,11 @@ class StorageService {
     for (const [partId, quantity] of result.entries()) {
       const cached = parts.find(p => p.id === partId);
       if (cached) cached.quantity = quantity;
+    }
+    if (adjustment?.remove) {
+      parts = parts.filter(p => p.id !== adjustment.partId);
+    } else if (adjustment?.data) {
+      parts = parts.map(p => (p.id === adjustment.partId ? { ...p, ...adjustment.data } : p));
     }
     return result;
   }
@@ -804,86 +869,154 @@ class StorageService {
     return this._addDailyReport(report);
   }
 
-  async getDailyReportGroupedByPrinter(date?: string): Promise<Map<string, DailyReportEntry[]>> {
-    const targetDate = date || toLocalDateString();
-    const report = await this.getDailyReportByDate(targetDate);
-    const printerLogs = await this.getPrinterLogs();
-    const printersList = await this.getPrinters();
+  // Отчёт за период с автообновлением: журнал принтеров (в том числе с телефона), ручные уменьшения остатка,
+  // дневные отчёты и завершённые дни. Из базы читается только выбранный период.
+  subscribeToPeriodReport(
+    startDate: string,
+    endDate: string,
+    callback: (report: Map<string, DailyReportEntry[]>, fromCache: boolean) => void,
+    onError: (error: unknown) => void
+  ): () => void {
+    if (!currentWorkspaceId) {
+      callback(new Map(), false);
+      return () => {};
+    }
+    // Запас в сутки с каждой стороны: дата хранится в UTC, а день отчёта — местный. Точный отбор — в _buildPeriodReport
+    const from = parseLocalDate(startDate);
+    from.setDate(from.getDate() - 1);
+    const to = parseLocalDate(endDate);
+    to.setDate(to.getDate() + 2);
+
+    let logs: PrinterLog[] | null = null;
+    let movements: StockMovement[] | null = null;
+    let logsFromCache = false;
+    let movementsFromCache = false;
+    const emit = () => {
+      if (logs && movements) {
+        callback(this._buildPeriodReport(startDate, endDate, logs, movements), logsFromCache || movementsFromCache);
+      }
+    };
+    const period = (key: string) =>
+      query(
+        getWorkspaceCollectionRef(key),
+        where('date', '>=', from.toISOString()),
+        where('date', '<', to.toISOString())
+      );
+    const options = { includeMetadataChanges: true };
+    const unsubLogs = onSnapshot(period(STORAGE_KEYS.PRINTER_LOGS), options, snapshot => {
+      logs = snapshot.docs.map(d => ({ ...d.data(), id: d.id } as PrinterLog));
+      logsFromCache = snapshot.metadata.fromCache;
+      emit();
+    }, onError);
+    const unsubMovements = onSnapshot(period(STORAGE_KEYS.STOCK_MOVEMENTS), options, snapshot => {
+      movements = snapshot.docs.map(d => ({ ...d.data(), id: d.id } as StockMovement));
+      movementsFromCache = snapshot.metadata.fromCache;
+      emit();
+    }, onError);
+    return () => {
+      unsubLogs();
+      unsubMovements();
+    };
+  }
+
+  private _buildPeriodReport(
+    startDate: string,
+    endDate: string,
+    logs: PrinterLog[],
+    movements: StockMovement[]
+  ): Map<string, DailyReportEntry[]> {
+    const inPeriod = (value?: string) => {
+      if (!value) return false;
+      const parsed = new Date(value);
+      const day = isNaN(parsed.getTime()) ? value.slice(0, 10) : toLocalDateString(parsed);
+      return day >= startDate && day <= endDate;
+    };
 
     const grouped = new Map<string, DailyReportEntry[]>();
-    
-    // 1. Из отчета дня (Задачи / Списания из DailyReport)
-    if (report) {
-      for (const entry of report.entries) {
-        const existing = grouped.get(entry.printerName) || [];
-        existing.push(entry);
-        grouped.set(entry.printerName, existing);
+    const actionsOf = (printerName: string, printerId: string): DailyAction[] => {
+      let entries = grouped.get(printerName);
+      if (!entries) {
+        entries = [{ printerId, printerName, actions: [] }];
+        grouped.set(printerName, entries);
+      }
+      return entries[0].actions;
+    };
+
+    // 1. Дневные отчёты и завершённые дни (старые записи). Кэш не меняем — действия копируются
+    const seenIds = new Set<string>();
+    const oldActions: DailyAction[] = [];
+    const addOldEntries = (entries: DailyReportEntry[] | undefined, readOnly: boolean) => {
+      for (const entry of entries || []) {
+        for (const action of entry.actions || []) {
+          const key = action.id ? String(action.id) : `${entry.printerName}|${action.timestamp}|${action.partId || ''}`;
+          if (seenIds.has(key)) continue;
+          seenIds.add(key);
+          const copy: DailyAction = readOnly ? { ...action, readOnly: true } : { ...action };
+          oldActions.push(copy);
+          actionsOf(entry.printerName, entry.printerId).push(copy);
+        }
+      }
+    };
+    const dayInPeriod = (day: string) => day >= startDate && day <= endDate;
+    dailyReports.filter(r => dayInPeriod(r.date)).forEach(r => addOldEntries(r.entries, false));
+    reportsHistory.filter(h => dayInPeriod(h.date)).forEach(h => addOldEntries(h.report?.entries, true));
+
+    // Старые версии могли записать одно списание и в дневной отчёт, и в журнал принтера
+    const isOldDuplicate = (action: DailyAction) =>
+      oldActions.some(old =>
+        (old.partId || '') === (action.partId || '') &&
+        old.partName === action.partName &&
+        (old.timestamp === action.timestamp ||
+          (old.description === action.description &&
+            old.quantity === action.quantity &&
+            Math.abs(Date.parse(old.timestamp) - Date.parse(action.timestamp)) < 60000))
+      );
+
+    // 2. Журнал принтеров, включая архивные
+    for (const log of logs) {
+      if (!inPeriod(log.date)) continue;
+      const printerName = printers.find(p => p.id === log.printerId)?.name || 'Не указан';
+      const base = {
+        noteId: log.noteId,
+        actionType: log.type || 'Обслуживание',
+        timestamp: log.date,
+        description: log.description,
+        printerName,
+      };
+      const logActions: DailyAction[] = log.partsDeducted && log.partsDeducted.length > 0
+        ? log.partsDeducted.map((item, index) => ({
+            ...base,
+            id: `${log.id}_${item.partId}_${index}`,
+            partId: item.partId,
+            partName: item.partName || 'Деталь',
+            quantity: item.quantity || 1,
+          }))
+        : [{
+            ...base,
+            id: log.id,
+            partId: log.partId || '',
+            partName: log.partName || (log.partId ? 'Деталь' : 'без списания'),
+            quantity: log.quantityDeducted || (log.partId ? 1 : 0),
+          }];
+      for (const action of logActions) {
+        if (seenIds.has(String(action.id)) || isOldDuplicate(action)) continue;
+        actionsOf(printerName, log.printerId).push(action);
       }
     }
 
-    // 2. Из истории принтеров (PrinterLog за указанную дату)
-    const targetDateLogs = printerLogs.filter(log => {
-      if (!log.date) return false;
-      const d = new Date(log.date);
-      return isNaN(d.getTime()) ? log.date.startsWith(targetDate) : toLocalDateString(d) === targetDate;
-    });
-    for (const log of targetDateLogs) {
-      const printer = printersList.find(p => p.id === log.printerId);
-      const printerName = printer ? printer.name : 'Не указан';
-      
-      const existingEntries = grouped.get(printerName) || [];
-      let entryToUse: DailyReportEntry;
-      if (existingEntries.length > 0) {
-        entryToUse = existingEntries[0];
-      } else {
-        entryToUse = {
-          printerId: log.printerId,
-          printerName,
-          actions: [],
-        };
-        grouped.set(printerName, [entryToUse]);
-      }
-
-      if (log.partsDeducted && log.partsDeducted.length > 0) {
-        for (let pIdx = 0; pIdx < log.partsDeducted.length; pIdx++) {
-          const pItem = log.partsDeducted[pIdx];
-          const logAction: DailyAction = {
-            id: `${log.id}_${pItem.partId}_${pIdx}`,
-            noteId: log.noteId,
-            partId: pItem.partId,
-            partName: pItem.partName || 'Деталь',
-            quantity: pItem.quantity || 1,
-            actionType: log.type || 'Обслуживание',
-            timestamp: log.date,
-            description: log.description,
-            printerName,
-          };
-          const hasDuplicate = entryToUse.actions.some(a =>
-            a.id === logAction.id || (a.timestamp === log.date && a.partId === pItem.partId && a.partName === logAction.partName)
-          );
-          if (!hasDuplicate) {
-            entryToUse.actions.push(logAction);
-          }
-        }
-      } else {
-        const logAction: DailyAction = {
-          id: log.id,
-          noteId: log.noteId,
-          partId: log.partId || '',
-          partName: log.partName || (log.partId ? 'Деталь' : 'без списания'),
-          quantity: log.quantityDeducted || (log.partId ? 1 : 0),
-          actionType: log.type || 'Обслуживание',
-          timestamp: log.date,
-          description: log.description,
-          printerName,
-        };
-        const hasDuplicate = entryToUse.actions.some(a =>
-          a.timestamp === log.date || (a.description === log.description && a.partName === logAction.partName)
-        );
-        if (!hasDuplicate) {
-          entryToUse.actions.push(logAction);
-        }
-      }
+    // 3. Ручные уменьшения остатка (увеличения в отчёт о списаниях не входят)
+    for (const movement of movements) {
+      if (movement.type !== 'adjustment_minus' || !inPeriod(movement.date)) continue;
+      actionsOf(MANUAL_ADJUSTMENT_GROUP, '').push({
+        id: movement.id,
+        partId: movement.partId,
+        partName: movement.partName,
+        quantity: movement.quantity,
+        actionType: movement.reason,
+        timestamp: movement.date,
+        description: '',
+        readOnly: true,
+      });
     }
 
     return grouped;
@@ -1324,8 +1457,12 @@ class StorageService {
     });
   }
 
+  // Остаток удаляемой детали записывается как списание (корректировка −) в той же транзакции
   async deletePart(id: string): Promise<boolean> {
-    return this.delete(STORAGE_KEYS.PARTS, id);
+    return this.enqueueWrite(async () => {
+      await this._commitPartsChange([], [], { partId: id, quantity: 0, remove: true });
+      return true;
+    });
   }
 
   async deleteKnowledgeEntry(id: string): Promise<boolean> {
@@ -1457,6 +1594,7 @@ class StorageService {
         locations: await this.getLocations(),
         brands: await this.getBrands(),
         printerLogs: await this.getPrinterLogs(),
+        stockMovements: await this.getStockMovements(),
         exportedAt: new Date().toISOString(),
       };
 
@@ -1516,6 +1654,7 @@ class StorageService {
       const newLocations: LocationItem[] = data[STORAGE_KEYS.LOCATIONS] || data.locations || [];
       const newBrands: BrandItem[] = data[STORAGE_KEYS.BRANDS] || data.brands || [];
       const newPrinterLogs: PrinterLog[] = data[STORAGE_KEYS.PRINTER_LOGS] || data.printerLogs || [];
+      const newMovements: StockMovement[] = data[STORAGE_KEYS.STOCK_MOVEMENTS] || data.stockMovements || [];
 
       await this.enqueueWrite(async () => {
         for (const item of newPrinters) await setDoc(doc(getWorkspaceCollectionRef(STORAGE_KEYS.PRINTERS), item.id || generateId()), item);
@@ -1527,6 +1666,7 @@ class StorageService {
         for (const item of newLocations) await setDoc(doc(getWorkspaceCollectionRef(STORAGE_KEYS.LOCATIONS), item.id || generateId()), item);
         for (const item of newBrands) await setDoc(doc(getWorkspaceCollectionRef(STORAGE_KEYS.BRANDS), item.id || generateId()), item);
         for (const item of newPrinterLogs) await setDoc(doc(getWorkspaceCollectionRef(STORAGE_KEYS.PRINTER_LOGS), item.id || generateId()), item);
+        for (const item of newMovements) await setDoc(doc(getWorkspaceCollectionRef(STORAGE_KEYS.STOCK_MOVEMENTS), item.id || generateId()), item);
 
         if (newNotes.length > 0) {
           notes = newNotes;
@@ -1629,6 +1769,12 @@ class StorageService {
       console.error('Error fetching printer logs:', e);
       return [];
     }
+  }
+
+  // Ошибка не скрывается: резервная копия без движений не должна выглядеть полной
+  async getStockMovements(): Promise<StockMovement[]> {
+    const snap = await getDocs(getWorkspaceCollectionRef(STORAGE_KEYS.STOCK_MOVEMENTS));
+    return snap.docs.map(d => ({ ...d.data(), id: d.id } as StockMovement));
   }
 
   subscribeToPrinterLogs(printerId: string, callback: (logs: PrinterLog[]) => void): () => void {

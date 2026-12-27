@@ -14,7 +14,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
-import storage from '../services/storage';
+import storage, { isPartsCommitError } from '../services/storage';
 import { Ionicons } from '@expo/vector-icons';
 import { ensureImmersiveMode } from '../utils/useImmersiveMode';
 import { newestFirst } from '../utils/newestFirst';
@@ -467,7 +467,9 @@ export default function KnowledgeBaseScreen() {
       if (partEditorMode === 'add') {
         newPart = await storage.addPart(partData);
       } else if (editingPart) {
-        newPart = await storage.updatePart(editingPart.id, partData);
+        // Количество не менялось — не отправляем его, чтобы не затереть списание с другого устройства
+        const { quantity: newQuantity, ...otherData } = partData;
+        newPart = await storage.updatePart(editingPart.id, newQuantity === editingPart.quantity ? otherData : partData);
       } else {
         return;
       }
@@ -501,7 +503,7 @@ export default function KnowledgeBaseScreen() {
       setShowPartsPicker(false);
     } catch (error) {
       console.error('Ошибка сохранения детали:', error);
-      Alert.alert(t('common.error'), t('parts.savePartError'));
+      Alert.alert(t('common.error'), isPartsCommitError(error) ? error.message : t('parts.savePartError'));
     }
   };
 

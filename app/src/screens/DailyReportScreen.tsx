@@ -14,7 +14,8 @@ import { useTranslation } from 'react-i18next';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system/legacy';
-import storage, { toLocalDateString } from '../services/storage';
+import storage, { toLocalDateString, MANUAL_ADJUSTMENT_GROUP } from '../services/storage';
+import DateField from '../components/DateField';
 import { printHtml } from '../utils/webFiles';
 import { DailyReportEntry, DailyAction, ReportsHistory } from '../models/types';
 
@@ -33,16 +34,42 @@ export default function DailyReportScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedHistoryDate, setSelectedHistoryDate] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [reportError, setReportError] = useState(false);
+  const [fromCache, setFromCache] = useState(false);
+  const [showOffline, setShowOffline] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     loadData();
   }, []);
 
+  // Отчёт обновляется сам, в том числе при списаниях с другого устройства
   useEffect(() => {
-    if (startDate && endDate) {
-      loadPeriodReport(startDate, endDate);
+    setReportError(false);
+    return storage.subscribeToPeriodReport(
+      startDate,
+      endDate,
+      (report, isFromCache) => {
+        setCurrentReport(report);
+        setFromCache(isFromCache);
+      },
+      error => {
+        console.error('Ошибка загрузки отчета за период:', error);
+        setCurrentReport(new Map());
+        setReportError(true);
+      }
+    );
+  }, [startDate, endDate, reloadKey]);
+
+  // Предупреждение о связи — с задержкой, чтобы не мелькало при обычной загрузке
+  useEffect(() => {
+    if (!fromCache) {
+      setShowOffline(false);
+      return;
     }
-  }, [startDate, endDate]);
+    const timer = setTimeout(() => setShowOffline(true), 3000);
+    return () => clearTimeout(timer);
+  }, [fromCache]);
 
   const loadData = async () => {
     setLoading(true);
@@ -50,7 +77,6 @@ export default function DailyReportScreen() {
       const historyData = await storage.getReportsHistory();
       setHistory(historyData);
       setFilteredHistory(historyData);
-      await loadPeriodReport(startDate, endDate);
     } catch (error) {
       console.error('Ошибка загрузки данных:', error);
     } finally {
@@ -58,43 +84,18 @@ export default function DailyReportScreen() {
     }
   };
 
-  const loadPeriodReport = async (start: string, end: string) => {
-    try {
-      const dates: string[] = [];
-      // Разбираем YYYY-MM-DD как локальную дату (new Date('YYYY-MM-DD') трактует строку как UTC)
-      const parseLocal = (str: string) => {
-        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str.trim());
-        return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(NaN);
-      };
-      const curr = parseLocal(start);
-      const last = parseLocal(end);
-
-      if (isNaN(curr.getTime()) || isNaN(last.getTime()) || curr > last) {
-        dates.push(start);
-      } else {
-        const temp = new Date(curr);
-        while (temp <= last) {
-          dates.push(toLocalDateString(temp));
-          temp.setDate(temp.getDate() + 1);
-        }
-      }
-
-      const combinedGrouped = new Map<string, DailyReportEntry[]>();
-
-      for (const d of dates) {
-        const dayGrouped = await storage.getDailyReportGroupedByPrinter(d);
-        for (const [printerName, entries] of dayGrouped.entries()) {
-          const existing = combinedGrouped.get(printerName) || [];
-          existing.push(...entries);
-          combinedGrouped.set(printerName, existing);
-        }
-      }
-
-      setCurrentReport(combinedGrouped);
-    } catch (error) {
-      console.error('Ошибка загрузки отчета за период:', error);
-    }
+  // Начало позже конца (и наоборот) — подтягиваем вторую дату
+  const handleStartChange = (date: string) => {
+    setStartDate(date);
+    if (date > endDate) setEndDate(date);
   };
+
+  const handleEndChange = (date: string) => {
+    setEndDate(date);
+    if (date < startDate) setStartDate(date);
+  };
+
+  const groupTitle = (name: string) => (name === MANUAL_ADJUSTMENT_GROUP ? t('dailyReport.manualAdjustment') : name);
 
   const handleExportPDF = async () => {
     try {
@@ -103,10 +104,12 @@ export default function DailyReportScreen() {
         return;
       }
 
-      const [allPrinters, allModels] = await Promise.all([
+      const [activePrinters, archivedPrinters, allModels] = await Promise.all([
         storage.getPrinters(),
+        storage.getArchivedPrinters(),
         storage.getModels(),
       ]);
+      const allPrinters = [...activePrinters, ...archivedPrinters];
 
       let rowsHtml = '';
       let totalActionsCount = 0;
@@ -137,7 +140,7 @@ export default function DailyReportScreen() {
             rowsHtml += `
               <tr>
                 <td style="padding: 8px; border: 1px solid #ddd;">${formattedDateStr}</td>
-                <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold;">${printerName}</td>
+                <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold;">${groupTitle(printerName)}</td>
                 <td style="padding: 8px; border: 1px solid #ddd;">${modelName}</td>
                 <td style="padding: 8px; border: 1px solid #ddd;">${locationText}</td>
                 <td style="padding: 8px; border: 1px solid #ddd;">${isWriteOff ? `${action.partName} (x${action.quantity})` : t('dailyReport.noWriteOff')}</td>
@@ -278,6 +281,7 @@ export default function DailyReportScreen() {
 
               await storage.deleteDailyAction(actionDate, pName, actionId);
               await loadData();
+              setReloadKey(prev => prev + 1);
               console.log('[DailyReportScreen] Daily action deleted successfully!');
             } catch (error: any) {
               console.error('[DailyReportScreen] Ошибка удаления записи:', error);
@@ -293,12 +297,15 @@ export default function DailyReportScreen() {
     const isWriteOff = action.quantity > 0 && action.partName && action.partName !== 'без списания';
     const displayPrinter = printerName && printerName !== 'Не указан' ? printerName : (action.printerName || 'Не указан');
 
+    const isManual = printerName === MANUAL_ADJUSTMENT_GROUP;
     const isTaskEntry = Boolean(
       action.description &&
       action.description.trim() &&
       action.description !== 'Обслуживание'
     );
-    const titleText = isTaskEntry ? action.description!.trim() : 'Обслуживание';
+    const titleText = isManual
+      ? t(action.actionType === 'delete' ? 'dailyReport.partDeleted' : 'dailyReport.manualDecrease')
+      : isTaskEntry ? action.description!.trim() : 'Обслуживание';
 
     return (
       <View key={`${action.id || action.timestamp || 'action'}_${actionIndex}`} style={styles.actionItem}>
@@ -306,12 +313,13 @@ export default function DailyReportScreen() {
           <Text style={styles.actionType}>{titleText}</Text>
           <View style={styles.actionRightHeader}>
             <Text style={styles.actionTime}>
-              {new Date(action.timestamp).toLocaleTimeString('ru-RU', {
+              {new Date(action.timestamp).toLocaleString('ru-RU', {
+                ...(startDate !== endDate && { day: '2-digit', month: '2-digit', year: 'numeric' }),
                 hour: '2-digit',
                 minute: '2-digit',
               })}
             </Text>
-            {activeTab === 'current' && (
+            {activeTab === 'current' && !action.readOnly && (
               <TouchableOpacity
                 style={styles.deleteActionBtn}
                 onPress={() => handleDeleteAction(printerName, action)}
@@ -321,9 +329,11 @@ export default function DailyReportScreen() {
             )}
           </View>
         </View>
-        <Text style={styles.actionPrinter}>
-          {t('dailyReport.printerLabel', { printer: displayPrinter })}
-        </Text>
+        {!isManual && (
+          <Text style={styles.actionPrinter}>
+            {t('dailyReport.printerLabel', { printer: displayPrinter })}
+          </Text>
+        )}
         <Text style={styles.actionPart}>
           {t('dailyReport.partLabel', { part: isWriteOff ? `${action.partName} (x${action.quantity})` : t('dailyReport.noWriteOff') })}
         </Text>
@@ -344,7 +354,7 @@ export default function DailyReportScreen() {
     return (
       <View key={`${printerName}_${groupIndex}`} style={styles.printerGroup}>
         <View style={styles.printerGroupHeader}>
-          <Text style={styles.printerGroupName}>{printerName}</Text>
+          <Text style={styles.printerGroupName}>{groupTitle(printerName)}</Text>
           <Text style={styles.actionsCount}>{t('dailyReport.actionsCount', { count: allActionsWithIndices.length })}</Text>
         </View>
         {allActionsWithIndices.map(({ action }, index) =>
@@ -365,21 +375,11 @@ export default function DailyReportScreen() {
           <View style={styles.periodRow}>
             <View style={styles.periodField}>
               <Text style={styles.periodLabel}>{t('dailyReport.fromLabel')}</Text>
-              <TextInput
-                style={styles.periodInput}
-                value={startDate}
-                onChangeText={setStartDate}
-                placeholder="YYYY-MM-DD"
-              />
+              <DateField title={t('dailyReport.fromLabel')} value={startDate} onChange={handleStartChange} />
             </View>
             <View style={styles.periodField}>
               <Text style={styles.periodLabel}>{t('dailyReport.toLabel')}</Text>
-              <TextInput
-                style={styles.periodInput}
-                value={endDate}
-                onChangeText={setEndDate}
-                placeholder="YYYY-MM-DD"
-              />
+              <DateField title={t('dailyReport.toLabel')} value={endDate} onChange={handleEndChange} />
             </View>
           </View>
           <TouchableOpacity style={styles.pdfButton} onPress={handleExportPDF}>
@@ -391,13 +391,21 @@ export default function DailyReportScreen() {
           <Text style={styles.summaryTitle}>{t('dailyReport.summaryTitle')}</Text>
           <View style={styles.summaryRow}>
             <Text style={styles.summaryLabel}>{t('dailyReport.printersCountLabel')}</Text>
-            <Text style={styles.summaryValue}>{currentReport.size}</Text>
+            <Text style={styles.summaryValue}>
+              {Array.from(currentReport.keys()).filter(name => name !== MANUAL_ADJUSTMENT_GROUP).length}
+            </Text>
           </View>
           <View style={styles.summaryRow}>
             <Text style={styles.summaryLabel}>{t('dailyReport.totalActionsLabel')}</Text>
             <Text style={styles.summaryValue}>{totalActions}</Text>
           </View>
         </View>
+
+        {(reportError || showOffline) && (
+          <Text style={styles.warningText}>
+            {t(reportError ? 'dailyReport.loadError' : 'dailyReport.offlineWarning')}
+          </Text>
+        )}
 
         {currentReport.size === 0 ? (
           <View style={styles.emptyState}>
@@ -603,6 +611,13 @@ const styles = StyleSheet.create({
     marginHorizontal: 10,
     marginBottom: 10,
   },
+  warningText: {
+    marginHorizontal: 15,
+    marginBottom: 10,
+    fontSize: 14,
+    color: '#D32F2F',
+    textAlign: 'center',
+  },
   finishButtonText: {
     color: 'white',
     fontWeight: 'bold',
@@ -640,16 +655,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#555',
     fontWeight: '600',
-  },
-  periodInput: {
-    flex: 1,
-    borderWidth: 1,
-    borderColor: '#ddd',
-    borderRadius: 6,
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    fontSize: 14,
-    backgroundColor: '#f9f9f9',
   },
   pdfButton: {
     backgroundColor: '#007AFF',

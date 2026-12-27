@@ -17,7 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useAndroidBack } from '../utils/useAndroidBack';
 import { webFormCard, webModalTitle } from '../utils/webDialogs';
-import storage from '../services/storage';
+import storage, { isPartsCommitError } from '../services/storage';
 import { Ionicons } from '@expo/vector-icons';
 import { ensureImmersiveMode } from '../utils/useImmersiveMode';
 import { newestFirst } from '../utils/newestFirst';
@@ -255,7 +255,7 @@ export default function PartsScreen({ initialPartId }: { initialPartId?: string 
               await loadData();
             } catch (error) {
               console.error('Ошибка удаления детали:', error);
-              Alert.alert(t('common.error'), t('parts.deletePartError'));
+              Alert.alert(t('common.error'), isPartsCommitError(error) ? error.message : t('parts.deletePartError'));
             }
           },
         },
@@ -321,7 +321,9 @@ export default function PartsScreen({ initialPartId }: { initialPartId?: string 
       if (mode === 'add') {
         await storage.addPart(partData);
       } else if (editingPart) {
-        await storage.updatePart(editingPart.id, partData);
+        // Количество не менялось — не отправляем его, чтобы не затереть списание с другого устройства
+        const { quantity: newQuantity, ...otherData } = partData;
+        await storage.updatePart(editingPart.id, newQuantity === editingPart.quantity ? otherData : partData);
       }
 
       await loadData();
@@ -330,7 +332,12 @@ export default function PartsScreen({ initialPartId }: { initialPartId?: string 
       Alert.alert(t('common.success'), t('parts.partSavedSuccess'));
     } catch (error) {
       console.error('Save failed:', error);
-      Alert.alert(t('common.error'), t('parts.savePartError') + ': ' + (error instanceof Error ? error.message : String(error)));
+      Alert.alert(
+        t('common.error'),
+        isPartsCommitError(error)
+          ? error.message
+          : t('parts.savePartError') + ': ' + (error instanceof Error ? error.message : String(error))
+      );
     }
   };
 

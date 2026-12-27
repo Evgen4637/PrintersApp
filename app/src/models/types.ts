@@ -77,6 +77,19 @@ export interface DailyReportEntry {
   actions: DailyAction[];
 }
 
+// Ручное изменение остатка детали (workspaces/{код}/stock_movements)
+export interface StockMovement {
+  id: string;
+  type: 'adjustment_minus' | 'adjustment_plus'; // корректировка − / корректировка +
+  reason: 'edit' | 'delete'; // правка количества в карточке / удаление детали с остатком
+  partId: string;
+  partName: string;
+  quantity: number; // на сколько изменился остаток, всегда > 0
+  before: number;
+  after: number;
+  date: string; // ISO string
+}
+
 export interface DailyAction {
   id?: string;
   noteId?: string;
@@ -87,6 +100,7 @@ export interface DailyAction {
   description: string;
   timestamp: string;
   printerName?: string;
+  readOnly?: boolean; // только в отчёте: запись нельзя удалить из него
 }
 
 export interface Note {

@@ -126,7 +126,8 @@
     "done": "Done",
     "saving": "Saving...",
     "pcs": "pcs.",
-    "warning": "Warning"
+    "warning": "Warning",
+    "stockOffline": "No connection to the server. Changes were not saved — try again when you are back online"
   },
   "brandSelector": {
     "defaultLabel": "Brand *",
@@ -411,7 +412,13 @@
     "colParts": "Parts / Deductions",
     "generatedAt": "Generated:",
     "maintenanceAction": "Maintenance",
-    "deleteLogError": "Failed to delete entry"
+    "deleteLogError": "Failed to delete entry",
+    "today": "Today",
+    "manualAdjustment": "Manual adjustment",
+    "manualDecrease": "Stock reduced manually",
+    "partDeleted": "Part deleted",
+    "loadError": "Failed to load the report. Check the connection and open it again.",
+    "offlineWarning": "No connection to the server — the report may be incomplete."
   },
   "notes": {
     "title": "Tasks",

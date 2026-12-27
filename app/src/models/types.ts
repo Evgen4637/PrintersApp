@@ -88,6 +88,7 @@ export interface StockMovement {
   before: number;
   after: number;
   date: string; // ISO string
+  excluded?: boolean; // не учитывать в отчёте (на остаток не влияет)
 }
 
 export interface DailyAction {
@@ -100,7 +101,10 @@ export interface DailyAction {
   description: string;
   timestamp: string;
   printerName?: string;
-  readOnly?: boolean; // только в отчёте: запись нельзя удалить из него
+  excluded?: boolean; // не учитывать в отчёте (на остаток не влияет)
+  // Только в отчёте за период: откуда запись — журнал принтера, корректировка остатка, дневной отчёт, завершённый день
+  source?: 'log' | 'movement' | 'daily' | 'history';
+  sourceId?: string; // id документа
 }
 
 export interface Note {
@@ -131,6 +135,7 @@ export interface DeductedPartItem {
   partId: string;
   partName: string;
   quantity: number;
+  excluded?: boolean; // не учитывать в отчёте (на остаток не влияет)
 }
 
 export interface PrinterLog {
@@ -144,4 +149,5 @@ export interface PrinterLog {
   partName?: string;
   quantityDeducted?: number;
   partsDeducted?: DeductedPartItem[];
+  excluded?: boolean; // запись без partsDeducted: не учитывать в отчёте
 }

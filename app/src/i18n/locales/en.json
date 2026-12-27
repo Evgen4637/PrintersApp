@@ -427,7 +427,15 @@
     "manualDecrease": "Stock reduced manually",
     "partDeleted": "Part deleted",
     "loadError": "Failed to load the report. Check the connection and open it again.",
-    "offlineWarning": "No connection to the server — the report may be incomplete."
+    "offlineWarning": "No connection to the server — the report may be incomplete.",
+    "include": "Include",
+    "changeError": "Failed to change the entry. Refresh the report and try again.",
+    "deleteTitle": "Delete entry?",
+    "deleteRestockText": "The write-off will be cancelled: {{part}} will return to stock.",
+    "deleteManualText": "The manual adjustment entry will be deleted. The stock will not change.",
+    "deleteSavedText": "The entry will be deleted from the saved report. The stock will not change.",
+    "deleteNoPartText": "The entry will be deleted. It has no written-off parts, so the stock will not change.",
+    "deleteMissingPartText": "The write-off will be cancelled, but {{part}} is no longer in the database, so the stock will not change."
   },
   "notes": {
     "title": "Tasks",

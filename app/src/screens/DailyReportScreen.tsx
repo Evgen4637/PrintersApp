@@ -11,15 +11,20 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
+import { Ionicons } from '@expo/vector-icons';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system/legacy';
-import storage, { toLocalDateString, MANUAL_ADJUSTMENT_GROUP } from '../services/storage';
+import storage, { isPartsCommitError, toLocalDateString, MANUAL_ADJUSTMENT_GROUP } from '../services/storage';
 import DateField from '../components/DateField';
 import { printHtml } from '../utils/webFiles';
 import { DailyReportEntry, DailyAction, ReportsHistory } from '../models/types';
 
 type TabType = 'current' | 'history';
+
+// Действия, которые учитываются в итогах и PDF (галочка «учитывать» не снята)
+const countIncluded = (entries: DailyReportEntry[]) =>
+  entries.reduce((sum, entry) => sum + entry.actions.filter(action => !action.excluded).length, 0);
 
 export default function DailyReportScreen() {
   const { t, i18n } = useTranslation();
@@ -38,6 +43,7 @@ export default function DailyReportScreen() {
   const [fromCache, setFromCache] = useState(false);
   const [showOffline, setShowOffline] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const [savingAction, setSavingAction] = useState<string | null>(null);
 
   useEffect(() => {
     loadData();
@@ -99,7 +105,7 @@ export default function DailyReportScreen() {
 
   const handleExportPDF = async () => {
     try {
-      if (currentReport.size === 0) {
+      if (countIncluded(Array.from(currentReport.values()).flat()) === 0) {
         Alert.alert(t('common.info'), t('dailyReport.noDataForPdf'));
         return;
       }
@@ -124,7 +130,7 @@ export default function DailyReportScreen() {
           : '—';
 
         entries.forEach(entry => {
-          entry.actions.forEach(action => {
+          entry.actions.filter(action => !action.excluded).forEach(action => {
             totalActionsCount++;
             const isWriteOff = action.quantity > 0 && action.partName && action.partName !== 'без списания';
             const formattedDateStr = action.timestamp
@@ -238,18 +244,21 @@ export default function DailyReportScreen() {
     }
   };
 
-  const handleSearch = (query: string) => {
-    setSearchQuery(query);
+  const filterHistory = (items: ReportsHistory[], query: string) => {
     if (!query.trim()) {
-      setFilteredHistory(history);
+      setFilteredHistory(items);
     } else {
-      const filtered = history.filter(historyItem =>
-        historyItem.report.entries.some(entry =>
-          entry.printerName.toLowerCase().includes(query.toLowerCase())
+      setFilteredHistory(
+        items.filter(historyItem =>
+          historyItem.report.entries.some(entry => entry.printerName.toLowerCase().includes(query.toLowerCase()))
         )
       );
-      setFilteredHistory(filtered);
     }
+  };
+
+  const handleSearch = (query: string) => {
+    setSearchQuery(query);
+    filterHistory(history, query);
   };
 
   const formatDate = (dateStr: string) => {
@@ -261,36 +270,60 @@ export default function DailyReportScreen() {
     });
   };
 
-  const handleDeleteAction = (printerName: string, action: DailyAction) => {
-    Alert.alert(
-      t('notes.deleteConfirmTitle'),
-      t('notes.deleteConfirmText'),
-      [
-        { text: t('common.cancel'), style: 'cancel', onPress: () => {} },
-        {
-          text: t('common.yes'),
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              const actionId = action.id ? String(action.id) : (action.timestamp || '');
-              console.log('[DailyReportScreen] Deleting daily action with actionId:', actionId);
-              const actionDate = action.timestamp 
-                ? toLocalDateString(new Date(action.timestamp))
-                : toLocalDateString();
-              const pName = printerName && printerName !== 'Не указан' ? printerName : (action.printerName || 'Не указан');
+  const actionKey = (action: DailyAction) => `${action.sourceId}_${action.id || action.timestamp}`;
 
-              await storage.deleteDailyAction(actionDate, pName, actionId);
-              await loadData();
-              setReloadKey(prev => prev + 1);
-              console.log('[DailyReportScreen] Daily action deleted successfully!');
-            } catch (error: any) {
-              console.error('[DailyReportScreen] Ошибка удаления записи:', error);
-              Alert.alert(t('common.error'), error?.message || t('dailyReport.deleteLogError'));
-            }
-          },
+  const showActionError = (error: unknown, fallback: string) => {
+    console.error('[DailyReportScreen] Ошибка изменения записи:', error);
+    Alert.alert(t('common.error'), isPartsCommitError(error) ? error.message : fallback);
+  };
+
+  // Записи журнала и корректировок обновит подписка, сохранённые отчёты перечитываем сами
+  const refreshAfterChange = async () => {
+    const historyData = await storage.getReportsHistory();
+    setHistory(historyData);
+    filterHistory(historyData, searchQuery);
+    setReloadKey(prev => prev + 1);
+  };
+
+  const handleToggleExcluded = async (action: DailyAction) => {
+    if (savingAction !== null) return;
+    setSavingAction(actionKey(action));
+    try {
+      await storage.setReportActionExcluded(action, !action.excluded);
+      await refreshAfterChange();
+    } catch (error) {
+      showActionError(error, t('dailyReport.changeError'));
+    } finally {
+      setSavingAction(null);
+    }
+  };
+
+  // Что будет с остатком детали при удалении записи
+  const getDeleteMessage = async (action: DailyAction) => {
+    if (action.source === 'movement') return t('dailyReport.deleteManualText');
+    if (action.source === 'history') return t('dailyReport.deleteSavedText');
+    if (!action.partId || !(action.quantity > 0)) return t('dailyReport.deleteNoPartText');
+    const part = `${action.partName} (x${action.quantity})`;
+    const exists = (await storage.getParts()).some(p => p.id === action.partId);
+    return t(exists ? 'dailyReport.deleteRestockText' : 'dailyReport.deleteMissingPartText', { part });
+  };
+
+  const handleDeleteAction = async (action: DailyAction) => {
+    Alert.alert(t('dailyReport.deleteTitle'), await getDeleteMessage(action), [
+      { text: t('common.cancel'), style: 'cancel', onPress: () => {} },
+      {
+        text: t('common.delete'),
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await storage.deleteReportAction(action);
+            await refreshAfterChange();
+          } catch (error) {
+            showActionError(error, t('dailyReport.deleteLogError'));
+          }
         },
-      ]
-    );
+      },
+    ]);
   };
 
   const renderAction = (action: DailyAction, actionIndex: number, printerName: string) => {
@@ -308,9 +341,9 @@ export default function DailyReportScreen() {
       : isTaskEntry ? action.description!.trim() : 'Обслуживание';
 
     return (
-      <View key={`${action.id || action.timestamp || 'action'}_${actionIndex}`} style={styles.actionItem}>
+      <View key={`${action.id || action.timestamp || 'action'}_${actionIndex}`} style={[styles.actionItem, action.excluded && styles.actionItemExcluded]}>
         <View style={styles.actionHeader}>
-          <Text style={styles.actionType}>{titleText}</Text>
+          <Text style={[styles.actionType, action.excluded && styles.excludedText]}>{titleText}</Text>
           <View style={styles.actionRightHeader}>
             <Text style={styles.actionTime}>
               {new Date(action.timestamp).toLocaleString('ru-RU', {
@@ -319,24 +352,31 @@ export default function DailyReportScreen() {
                 minute: '2-digit',
               })}
             </Text>
-            {activeTab === 'current' && !action.readOnly && (
-              <TouchableOpacity
-                style={styles.deleteActionBtn}
-                onPress={() => handleDeleteAction(printerName, action)}
-              >
-                <Text style={styles.deleteActionText}>✕</Text>
-              </TouchableOpacity>
-            )}
+            <TouchableOpacity style={styles.deleteActionBtn} onPress={() => handleDeleteAction(action)}>
+              <Text style={styles.deleteActionText}>✕</Text>
+            </TouchableOpacity>
           </View>
         </View>
         {!isManual && (
-          <Text style={styles.actionPrinter}>
+          <Text style={[styles.actionPrinter, action.excluded && styles.excludedText]}>
             {t('dailyReport.printerLabel', { printer: displayPrinter })}
           </Text>
         )}
-        <Text style={styles.actionPart}>
+        <Text style={[styles.actionPart, action.excluded && styles.excludedText]}>
           {t('dailyReport.partLabel', { part: isWriteOff ? `${action.partName} (x${action.quantity})` : t('dailyReport.noWriteOff') })}
         </Text>
+        <TouchableOpacity
+          style={[styles.includeRow, savingAction === actionKey(action) && styles.includeRowSaving]}
+          onPress={() => handleToggleExcluded(action)}
+          disabled={savingAction !== null}
+        >
+          <Ionicons
+            name={action.excluded ? 'square-outline' : 'checkbox'}
+            size={20}
+            color={action.excluded ? '#999' : '#4CAF50'}
+          />
+          <Text style={[styles.includeText, action.excluded && styles.excludedText]}>{t('dailyReport.include')}</Text>
+        </TouchableOpacity>
       </View>
     );
   };
@@ -355,7 +395,7 @@ export default function DailyReportScreen() {
       <View key={`${printerName}_${groupIndex}`} style={styles.printerGroup}>
         <View style={styles.printerGroupHeader}>
           <Text style={styles.printerGroupName}>{groupTitle(printerName)}</Text>
-          <Text style={styles.actionsCount}>{t('dailyReport.actionsCount', { count: allActionsWithIndices.length })}</Text>
+          <Text style={styles.actionsCount}>{t('dailyReport.actionsCount', { count: countIncluded(entries) })}</Text>
         </View>
         {allActionsWithIndices.map(({ action }, index) =>
           renderAction(action, index, printerName)
@@ -365,8 +405,7 @@ export default function DailyReportScreen() {
   };
 
   const renderCurrentTab = () => {
-    const totalActions = Array.from(currentReport.values())
-      .reduce((sum, entries) => sum + entries.reduce((entrySum, entry) => entrySum + entry.actions.length, 0), 0);
+    const totalActions = countIncluded(Array.from(currentReport.values()).flat());
 
     return (
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 20 }}>
@@ -392,7 +431,8 @@ export default function DailyReportScreen() {
           <View style={styles.summaryRow}>
             <Text style={styles.summaryLabel}>{t('dailyReport.printersCountLabel')}</Text>
             <Text style={styles.summaryValue}>
-              {Array.from(currentReport.keys()).filter(name => name !== MANUAL_ADJUSTMENT_GROUP).length}
+              {Array.from(currentReport.entries())
+                .filter(([name, entries]) => name !== MANUAL_ADJUSTMENT_GROUP && countIncluded(entries) > 0).length}
             </Text>
           </View>
           <View style={styles.summaryRow}>
@@ -434,7 +474,7 @@ export default function DailyReportScreen() {
     const renderHistoryDate = (date: string, dateIndex: number) => {
       const dayHistory = filteredHistory.filter(h => h.date === date);
       const totalActions = dayHistory.reduce(
-        (sum, h) => sum + h.report.entries.reduce((entrySum, entry) => entrySum + entry.actions.length, 0),
+        (sum, h) => sum + countIncluded(h.report.entries),
         0
       );
 
@@ -470,7 +510,7 @@ export default function DailyReportScreen() {
                       <Text style={styles.historyPrinterName}>{entry.printerName}</Text>
                       {entry.actions.map((action, idx) => (
                         <View key={`${action.id || action.timestamp || 'act'}_${idx}`} style={styles.historyActionItem}>
-                          <Text style={styles.historyActionText}>
+                          <Text style={[styles.historyActionText, action.excluded && styles.excludedText]}>
                             {action.description || 'Обслуживание'} ({action.partName && action.partName !== 'без списания' ? `${action.partName} x${action.quantity}` : t('dailyReport.noWriteOff')})
                           </Text>
                         </View>
@@ -746,6 +786,28 @@ const styles = StyleSheet.create({
     padding: 12,
     borderBottomWidth: 1,
     borderBottomColor: '#f0f0f0',
+  },
+  actionItemExcluded: {
+    backgroundColor: '#f5f5f5',
+  },
+  excludedText: {
+    color: '#aaa',
+  },
+  includeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    marginTop: 6,
+    paddingVertical: 2,
+    paddingRight: 10,
+  },
+  includeRowSaving: {
+    opacity: 0.4,
+  },
+  includeText: {
+    marginLeft: 6,
+    fontSize: 13,
+    color: '#444',
   },
   actionHeader: {
     flexDirection: 'row',

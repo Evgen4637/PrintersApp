@@ -34,6 +34,7 @@ import {
   ReportsHistory,
   BrandItem,
   PrinterLog,
+  DeductedPartItem,
   StockMovement,
 } from '../models/types';
 
@@ -945,21 +946,21 @@ class StorageService {
     // 1. Дневные отчёты и завершённые дни (старые записи). Кэш не меняем — действия копируются
     const seenIds = new Set<string>();
     const oldActions: DailyAction[] = [];
-    const addOldEntries = (entries: DailyReportEntry[] | undefined, readOnly: boolean) => {
+    const addOldEntries = (entries: DailyReportEntry[] | undefined, source: 'daily' | 'history', sourceId: string) => {
       for (const entry of entries || []) {
         for (const action of entry.actions || []) {
           const key = action.id ? String(action.id) : `${entry.printerName}|${action.timestamp}|${action.partId || ''}`;
           if (seenIds.has(key)) continue;
           seenIds.add(key);
-          const copy: DailyAction = readOnly ? { ...action, readOnly: true } : { ...action };
+          const copy: DailyAction = { ...action, source, sourceId };
           oldActions.push(copy);
           actionsOf(entry.printerName, entry.printerId).push(copy);
         }
       }
     };
     const dayInPeriod = (day: string) => day >= startDate && day <= endDate;
-    dailyReports.filter(r => dayInPeriod(r.date)).forEach(r => addOldEntries(r.entries, false));
-    reportsHistory.filter(h => dayInPeriod(h.date)).forEach(h => addOldEntries(h.report?.entries, true));
+    dailyReports.filter(r => dayInPeriod(r.date)).forEach(r => addOldEntries(r.entries, 'daily', r.id));
+    reportsHistory.filter(h => dayInPeriod(h.date)).forEach(h => addOldEntries(h.report?.entries, 'history', h.id));
 
     // Старые версии могли записать одно списание и в дневной отчёт, и в журнал принтера
     const isOldDuplicate = (action: DailyAction) =>
@@ -982,6 +983,8 @@ class StorageService {
         timestamp: log.date,
         description: log.description,
         printerName,
+        source: 'log' as const,
+        sourceId: log.id,
       };
       const logActions: DailyAction[] = log.partsDeducted && log.partsDeducted.length > 0
         ? log.partsDeducted.map((item, index) => ({
@@ -990,6 +993,7 @@ class StorageService {
             partId: item.partId,
             partName: item.partName || 'Деталь',
             quantity: item.quantity || 1,
+            excluded: item.excluded,
           }))
         : [{
             ...base,
@@ -997,6 +1001,7 @@ class StorageService {
             partId: log.partId || '',
             partName: log.partName || (log.partId ? 'Деталь' : 'без списания'),
             quantity: log.quantityDeducted || (log.partId ? 1 : 0),
+            excluded: log.excluded,
           }];
       for (const action of logActions) {
         if (seenIds.has(String(action.id)) || isOldDuplicate(action)) continue;
@@ -1015,11 +1020,129 @@ class StorageService {
         actionType: movement.reason,
         timestamp: movement.date,
         description: '',
-        readOnly: true,
+        excluded: movement.excluded,
+        source: 'movement',
+        sourceId: movement.id,
       });
     }
 
     return grouped;
+  }
+
+  // Отметка «учитывать» у записи отчёта. Хранится в самой записи, остаток детали не меняется
+  async setReportActionExcluded(action: DailyAction, excluded: boolean): Promise<void> {
+    this._assertBrowserOnline();
+    return this.enqueueWrite(() =>
+      this._changeReportSource(action, (transaction, ref, data) => {
+        if (action.source === 'log' && data.partsDeducted?.length > 0) {
+          const items: DeductedPartItem[] = data.partsDeducted.map((item: DeductedPartItem) => ({ ...item }));
+          const byId = (item: DeductedPartItem, index: number) => `${ref.id}_${item.partId}_${index}` === action.id;
+          const target = items.find(byId) || items.find(item => item.partId === action.partId);
+          if (!target) throw new Error(`Report action ${action.id} not found`);
+          target.excluded = excluded;
+          transaction.update(ref, { partsDeducted: items });
+        } else if (action.source === 'log' || action.source === 'movement') {
+          transaction.update(ref, { excluded });
+        } else {
+          return this._changeSavedAction(transaction, ref, data, action, (actions, index) => {
+            actions[index] = { ...actions[index], excluded };
+          });
+        }
+        return undefined;
+      })
+    );
+  }
+
+  // Удаление записи из отчёта. Деталь возвращается на склад только при удалении списания по принтеру;
+  // ручная корректировка и записи завершённых дней удаляются без изменения остатка
+  async deleteReportAction(action: DailyAction): Promise<void> {
+    this._assertBrowserOnline();
+    if (action.source === 'movement' || action.source === 'history') {
+      return this.enqueueWrite(() =>
+        this._changeReportSource(action, (transaction, ref, data) => {
+          if (action.source === 'movement') {
+            transaction.delete(ref);
+            return undefined;
+          }
+          return this._changeSavedAction(transaction, ref, data, action, (actions, index) => {
+            actions.splice(index, 1);
+          });
+        })
+      );
+    }
+    let deleted = false;
+    try {
+      deleted = await this.deleteDailyAction(String(action.id || action.timestamp));
+    } catch (error) {
+      if (isPartQuantityOfflineError(error)) throw new PartQuantityOfflineError(i18n.t('common.stockOffline'));
+      throw error;
+    }
+    if (!deleted) throw new PartsCommitError(i18n.t('dailyReport.deleteLogError'));
+  }
+
+  // Без сети транзакция ждала бы несколько секунд — в браузере об этом известно сразу
+  private _assertBrowserOnline(): void {
+    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.onLine === false) {
+      throw new PartQuantityOfflineError(i18n.t('common.stockOffline'));
+    }
+  }
+
+  // Меняет документ, из которого взята запись отчёта, транзакцией: одновременная правка с другого устройства не теряется.
+  // change может вернуть обновление кэша — оно выполняется только после успешной транзакции
+  private async _changeReportSource(
+    action: DailyAction,
+    change: (transaction: Transaction, ref: DocumentReference, data: any) => (() => void) | undefined
+  ): Promise<void> {
+    await assertWorkspaceReady();
+    const collections = {
+      log: STORAGE_KEYS.PRINTER_LOGS,
+      movement: STORAGE_KEYS.STOCK_MOVEMENTS,
+      daily: STORAGE_KEYS.REPORTS,
+      history: STORAGE_KEYS.HISTORY,
+    };
+    try {
+      if (!action.source || !action.sourceId) throw new Error('Report action has no source');
+      const ref = doc(getWorkspaceCollectionRef(collections[action.source]), action.sourceId);
+      const updateCache = await runTransaction(db, async transaction => {
+        const snap = await transaction.get(ref);
+        if (!snap.exists()) throw new Error(`Report source ${ref.path} not found`);
+        return change(transaction, ref, snap.data());
+      });
+      updateCache?.();
+    } catch (error) {
+      console.error('[storage.ts:_changeReportSource] Transaction failed:', error);
+      if (isNetworkError(error)) throw new PartQuantityOfflineError(i18n.t('common.stockOffline'));
+      throw new PartsCommitError(i18n.t('dailyReport.changeError'));
+    }
+  }
+
+  // Правка одной записи внутри сохранённого отчёта: дневного или завершённого дня
+  private _changeSavedAction(
+    transaction: Transaction,
+    ref: DocumentReference,
+    data: any,
+    action: DailyAction,
+    change: (actions: DailyAction[], index: number) => void
+  ): () => void {
+    const isHistory = action.source === 'history';
+    const entries: DailyReportEntry[] = JSON.parse(JSON.stringify((isHistory ? data.report?.entries : data.entries) || []));
+    for (const entry of entries) {
+      const index = (entry.actions || []).findIndex(a =>
+        action.id ? String(a.id) === String(action.id) : !a.id && a.timestamp === action.timestamp && (a.partId || '') === (action.partId || '')
+      );
+      if (index === -1) continue;
+      change(entry.actions, index);
+      const left = entries.filter(e => (e.actions || []).length > 0);
+      transaction.update(ref, isHistory ? { 'report.entries': left } : { entries: left });
+      return () => {
+        if (isHistory) {
+          reportsHistory = reportsHistory.map(h => (h.id === ref.id ? { ...h, report: { ...h.report, entries: left } } : h));
+        } else {
+          dailyReports = dailyReports.map(r => (r.id === ref.id ? { ...r, entries: left } : r));
+        }
+      };
+    }
+    throw new Error(`Report action ${action.id || action.timestamp} not found`);
   }
 
   // Заметки — локальное хранение в AsyncStorage для каждого устройства
@@ -1291,6 +1414,7 @@ class StorageService {
                         partId: '',
                         partName: 'без списания',
                         quantityDeducted: 0,
+                        excluded: Boolean(removedItem?.excluded),
                       }),
                     },
                   ]);
@@ -1304,8 +1428,8 @@ class StorageService {
               for (const pItem of targetLog.partsDeducted) {
                 deltas.push({ partId: pItem.partId, delta: pItem.quantity || 1 });
               }
-            } else if (targetLog.partId && targetLog.quantityDeducted && targetLog.quantityDeducted > 0) {
-              deltas.push({ partId: targetLog.partId, delta: targetLog.quantityDeducted });
+            } else if (targetLog.partId) {
+              deltas.push({ partId: targetLog.partId, delta: targetLog.quantityDeducted || 1 });
             }
           }
 

@@ -174,7 +174,17 @@
     "exportDialogTitle": "Экспорт базы данных",
     "fleetModelsTitle": "🖨️ Модели в парке",
     "noBrand": "Без бренда",
-    "unknownModel": "Модель не указана"
+    "unknownModel": "Модель не указана",
+    "share": "Поделиться",
+    "copied": "Скопировано",
+    "shareError": "Не удалось поделиться списком",
+    "noModel": "Без модели",
+    "criticalShareTitle": "Критические остатки — {{date}}",
+    "criticalShareLine": "{{part}}: остаток {{count}}",
+    "positionsCount_one": "{{count}} позиция",
+    "positionsCount_few": "{{count}} позиции",
+    "positionsCount_many": "{{count}} позиций",
+    "positionsCount_other": "{{count}} позиции"
   },
   "printers": {
     "title": "Принтеры",

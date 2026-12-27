@@ -174,7 +174,15 @@
     "exportDialogTitle": "Export database",
     "fleetModelsTitle": "🖨️ Models in fleet",
     "noBrand": "No brand",
-    "unknownModel": "Model not specified"
+    "unknownModel": "Model not specified",
+    "share": "Share",
+    "copied": "Copied",
+    "shareError": "Failed to share the list",
+    "noModel": "No model",
+    "criticalShareTitle": "Critical stock — {{date}}",
+    "criticalShareLine": "{{part}}: {{count}} left",
+    "positionsCount_one": "{{count}} item",
+    "positionsCount_other": "{{count}} items"
   },
   "printers": {
     "title": "Printers",

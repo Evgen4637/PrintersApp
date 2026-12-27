@@ -9,8 +9,10 @@ import { auth, db } from '../firebase';
 import storage from '../services/storage';
 import Constants from 'expo-constants';
 import { Ionicons } from '@expo/vector-icons';
-import { Printer, PrinterModel, Part } from '../models/types';
-import { getMinQuantity, isLowStock } from '../utils/stock';
+import { Printer, PrinterModel } from '../models/types';
+import { getMinQuantity } from '../utils/stock';
+import { CriticalBrand, groupCriticalStock } from '../utils/criticalStock';
+import { shareText } from '../utils/shareText';
 
 const APP_VERSION = Constants.expoConfig?.version || '1.0.1';
 
@@ -64,7 +66,8 @@ export default function DashboardScreen({ workspaceId, onLeaveWorkspace, onNavig
   const [printersCount, setPrintersCount] = useState(0);
   const [partsCount, setPartsCount] = useState(0);
   const [activeNotesCount, setActiveNotesCount] = useState(0);
-  const [lowStockParts, setLowStockParts] = useState<Part[]>([]);
+  const [criticalStock, setCriticalStock] = useState<CriticalBrand[]>([]);
+  const [expandedCritical, setExpandedCritical] = useState<Record<string, boolean>>({});
   const [fleet, setFleet] = useState<FleetBrand[]>([]);
   const [expandedBrands, setExpandedBrands] = useState<Record<string, boolean>>({});
 
@@ -80,10 +83,7 @@ export default function DashboardScreen({ workspaceId, onLeaveWorkspace, onNavig
       setPartsCount(parts.reduce((sum, p) => sum + p.quantity, 0));
       setActiveNotesCount(notes.filter(n => !n.completed).length);
       
-      // Все комплектующие с низким остатком, сначала самые малые остатки
-      const lowStock = parts.filter(isLowStock);
-      setLowStockParts(lowStock.sort((a, b) => a.quantity - b.quantity || a.partNumber.localeCompare(b.partNumber)));
-      
+      setCriticalStock(groupCriticalStock(parts, models));
       setFleet(groupFleet(printers, models));
     } catch (error) {
       console.error('Ошибка загрузки данных дашборда:', error);
@@ -138,6 +138,35 @@ export default function DashboardScreen({ workspaceId, onLeaveWorkspace, onNavig
         },
       ]
     );
+  };
+
+  const handleShareCritical = async () => {
+    const now = new Date();
+    const date = [now.getDate(), now.getMonth() + 1].map(n => String(n).padStart(2, '0')).join('.') + '.' + now.getFullYear();
+    const blocks = criticalStock.map(group =>
+      [
+        group.brand || t('dashboard.noBrand'),
+        ...group.models.flatMap(model => [
+          // «Ricoh IM C300» под заголовком «Ricoh» — просто «IM C300»
+          (group.key && model.name.toLowerCase().startsWith(`${group.key} `)
+            ? model.name.slice(group.key.length).trim()
+            : model.name) || t('dashboard.noModel'),
+          ...model.parts.map(part =>
+            t('dashboard.criticalShareLine', {
+              part: [part.partNumber, part.description].map(s => (s || '').replace(/\s+/g, ' ').trim()).filter(Boolean).join(' — '),
+              count: part.quantity,
+            })
+          ),
+        ]),
+      ].join('\n')
+    );
+    try {
+      const copied = await shareText([t('dashboard.criticalShareTitle', { date }), ...blocks].join('\n\n'));
+      if (copied) Alert.alert(t('dashboard.copied'));
+    } catch (error) {
+      console.error('Ошибка отправки критических остатков:', error);
+      Alert.alert(t('common.error'), t('dashboard.shareError'));
+    }
   };
 
   const handleExportDB = async () => {
@@ -261,24 +290,51 @@ export default function DashboardScreen({ workspaceId, onLeaveWorkspace, onNavig
       </TouchableOpacity>
 
       {/* Виджет: Критические остатки */}
-      {lowStockParts.length > 0 && (
+      {criticalStock.length > 0 && (
         <View style={styles.widgetCard}>
-          <Text style={[styles.widgetTitle, { color: '#D32F2F' }]}>{t('dashboard.lowStockTitle')}</Text>
+          <View style={styles.criticalHeader}>
+            <Text style={[styles.widgetTitle, styles.fleetName, { color: '#D32F2F' }]}>{t('dashboard.lowStockTitle')}</Text>
+            <TouchableOpacity style={styles.shareButton} onPress={handleShareCritical}>
+              <Ionicons name="share-social-outline" size={16} color="#007AFF" />
+              <Text style={styles.shareButtonText}>{t('dashboard.share')}</Text>
+            </TouchableOpacity>
+          </View>
           <ScrollView style={styles.widgetScroll} nestedScrollEnabled={true}>
-            {lowStockParts.map(part => (
-              <TouchableOpacity 
-                key={part.id} 
-                style={styles.widgetItem}
-                onPress={() => onNavigate('Parts', { partId: part.id })}
-              >
-                <View>
-                  <Text style={styles.widgetItemName}>{part.partNumber}</Text>
-                  <Text style={styles.widgetItemDesc} numberOfLines={1}>{part.description}</Text>
-                </View>
-                <Text style={styles.widgetItemAlert}>
-                  {t('dashboard.stockRemaining', { count: part.quantity, min: getMinQuantity(part) })}
-                </Text>
-              </TouchableOpacity>
+            {criticalStock.map(group => (
+              <View key={group.key || 'no-brand'}>
+                <TouchableOpacity
+                  style={styles.widgetItem}
+                  onPress={() => setExpandedCritical(prev => ({ ...prev, [group.key]: !prev[group.key] }))}
+                >
+                  <Text style={[styles.widgetItemName, styles.fleetName]}>{group.brand || t('dashboard.noBrand')}</Text>
+                  <View style={styles.fleetCountRow}>
+                    <Text style={styles.widgetItemAlert}>{t('dashboard.positionsCount', { count: group.count })}</Text>
+                    <Ionicons
+                      name={expandedCritical[group.key] ? 'chevron-up' : 'chevron-down'}
+                      size={16}
+                      color="#666"
+                      style={{ marginLeft: 6 }}
+                    />
+                  </View>
+                </TouchableOpacity>
+                {expandedCritical[group.key] &&
+                  group.models.map(model => (
+                    <View key={model.key || 'no-model'}>
+                      <Text style={styles.criticalModelName}>{model.name || t('dashboard.noModel')}</Text>
+                      {model.parts.map(part => (
+                        <View key={part.id} style={[styles.widgetItem, styles.criticalPartRow]}>
+                          <View style={styles.fleetName}>
+                            <Text style={styles.widgetItemName}>{part.partNumber}</Text>
+                            <Text style={styles.criticalPartDesc} numberOfLines={1}>{part.description}</Text>
+                          </View>
+                          <Text style={styles.widgetItemAlert}>
+                            {t('dashboard.stockRemaining', { count: part.quantity, min: getMinQuantity(part) })}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  ))}
+              </View>
             ))}
           </ScrollView>
         </View>
@@ -548,10 +604,35 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     color: '#333',
   },
-  widgetItemDesc: {
+  criticalHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+  },
+  shareButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingLeft: 8,
+    paddingBottom: 8,
+  },
+  shareButtonText: {
+    marginLeft: 4,
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#007AFF',
+  },
+  criticalModelName: {
+    paddingLeft: 14,
+    paddingTop: 8,
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#1976D2',
+  },
+  criticalPartRow: {
+    paddingLeft: 28,
+  },
+  criticalPartDesc: {
     fontSize: 11,
     color: '#777',
-    maxWidth: 160,
     marginTop: 1,
   },
   widgetItemAlert: {

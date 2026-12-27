@@ -484,7 +484,9 @@
     "writeOffSuccess": "Списание выполнено, задача завершена!",
     "writeOffError": "Не удалось выполнить списание",
     "completeWithoutWriteOffSuccess": "Задача выполнена и добавлена в отчет",
-    "updateNoteError": "Не удалось обновить заметку"
+    "updateNoteError": "Не удалось обновить заметку",
+    "showCompleted": "Показать выполненные ({{count}})",
+    "hideCompleted": "Скрыть выполненные"
   },
   "errorBoundary": {
     "title": "Что-то пошло не так",

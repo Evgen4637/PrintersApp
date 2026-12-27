@@ -11,10 +11,11 @@ import {
   Modal,
   KeyboardAvoidingView,
   Platform,
+  AppState,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
-import storage from '../services/storage';
+import storage, { toLocalDateString } from '../services/storage';
 import { Ionicons } from '@expo/vector-icons';
 import { ensureImmersiveMode } from '../utils/useImmersiveMode';
 import { Note, Part, Printer, PrinterModel } from '../models/types';
@@ -44,6 +45,22 @@ export default function NotesScreen() {
   const [models, setModels] = useState<PrinterModel[]>([]);
   const [loading, setLoading] = useState(true);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [showCompleted, setShowCompleted] = useState(false);
+  const [today, setToday] = useState(toLocalDateString());
+
+  // Приложение могло пролежать в фоне до следующего дня
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') setToday(toLocalDateString());
+    });
+    return () => subscription.remove();
+  }, []);
+
+  // Выполненные задачи скрываются со следующего дня. updatedAt у выполненной задачи — время выполнения
+  const isHiddenCompleted = (note: Note) =>
+    note.completed && toLocalDateString(new Date(note.updatedAt || note.createdAt)) < today;
+  const hiddenCount = notes.filter(isHiddenCompleted).length;
+  const visibleNotes = showCompleted ? notes : notes.filter(note => !isHiddenCompleted(note));
 
   // Modal state
   const [modalVisible, setModalVisible] = useState(false);
@@ -410,7 +427,7 @@ export default function NotesScreen() {
 
       {notes.length === 0 ? null : (
         <ScrollView contentContainerStyle={[styles.list, { paddingBottom: insets.bottom + 20 }]}>
-          {notes.map((note) => (
+          {visibleNotes.map((note) => (
             <TouchableOpacity 
               key={note.id}
               style={[styles.noteCard, note.completed && styles.noteCardCompleted]}
@@ -443,6 +460,13 @@ export default function NotesScreen() {
               </TouchableOpacity>
             </TouchableOpacity>
           ))}
+          {hiddenCount > 0 && (
+            <TouchableOpacity style={styles.showCompletedButton} onPress={() => setShowCompleted(prev => !prev)}>
+              <Text style={styles.showCompletedText}>
+                {showCompleted ? t('notes.hideCompleted') : t('notes.showCompleted', { count: hiddenCount })}
+              </Text>
+            </TouchableOpacity>
+          )}
         </ScrollView>
       )}
 
@@ -1016,6 +1040,15 @@ const styles = StyleSheet.create({
   },
   list: {
     padding: 15,
+  },
+  showCompletedButton: {
+    padding: 14,
+    alignItems: 'center',
+  },
+  showCompletedText: {
+    color: '#007AFF',
+    fontSize: 15,
+    fontWeight: '600',
   },
   noteCard: {
     flexDirection: 'row',

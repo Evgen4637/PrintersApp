@@ -482,7 +482,9 @@
     "writeOffSuccess": "Parts deducted successfully, task completed!",
     "writeOffError": "Failed to write off part",
     "completeWithoutWriteOffSuccess": "Task completed and added to report",
-    "updateNoteError": "Failed to update task"
+    "updateNoteError": "Failed to update task",
+    "showCompleted": "Show completed ({{count}})",
+    "hideCompleted": "Hide completed"
   },
   "errorBoundary": {
     "title": "Something went wrong",

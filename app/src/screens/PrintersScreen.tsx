@@ -24,6 +24,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { ensureImmersiveMode } from '../utils/useImmersiveMode';
 import { Printer, PrinterModel, PrinterLog, Part, BrandItem } from '../models/types';
 import BrandSelector from '../components/BrandSelector';
+import NewLocationButton from '../components/NewLocationButton';
 
 type ScreenMode = 'list' | 'add' | 'edit';
 type ModelManagerMode = 'list' | 'add' | 'edit';
@@ -781,6 +782,13 @@ export default function PrintersScreen({ initialPrinterId }: { initialPrinterId?
                   <View style={styles.modalContent}>
                     <ScrollView style={styles.modalScroll} keyboardShouldPersistTaps="handled">
                       <Text style={[styles.modalTitle, webModalTitle]}>{t('printers.selectRoom')}</Text>
+                      <NewLocationButton
+                        onCreated={loc => {
+                          setLocations(prev => prev.some(l => l.building === loc.building && l.room === loc.room) ? prev : [...prev, loc]);
+                          setSelectedLocation(loc);
+                          handleCloseLocationPicker();
+                        }}
+                      />
                       {locations.length === 0 ? (
                         <Text style={styles.modalEmptyText}>{t('printers.noRoomsAvailable')}</Text>
                       ) : (

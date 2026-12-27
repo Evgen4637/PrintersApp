@@ -19,6 +19,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { ensureImmersiveMode } from '../utils/useImmersiveMode';
 import { KnowledgeBaseEntry, Part, PrinterModel, BrandItem } from '../models/types';
 import BrandSelector from '../components/BrandSelector';
+import NewLocationButton from '../components/NewLocationButton';
 import { webFormCard } from '../utils/webDialogs';
 
 type ScreenMode = 'list' | 'add' | 'edit';
@@ -1282,6 +1283,13 @@ export default function KnowledgeBaseScreen() {
             <TouchableWithoutFeedback onPress={() => {}}>
               <View style={styles.modalContent}>
                 <Text style={styles.modalTitle}>{t('printers.selectRoom')}</Text>
+                <NewLocationButton
+                  onCreated={loc => {
+                    setLocations(prev => prev.some(l => l.building === loc.building && l.room === loc.room) ? prev : [...prev, loc]);
+                    handleSelectLocation(loc);
+                    ensureImmersiveMode();
+                  }}
+                />
                 {locations.length === 0 ? (
                   <Text style={styles.modalEmptyText}>{t('locations.emptyList')}</Text>
                 ) : (

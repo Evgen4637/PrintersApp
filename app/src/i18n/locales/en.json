@@ -373,7 +373,8 @@
     "renameOffline": "No connection to the server. The building was not renamed — try again when you are back online.",
     "renamePartial": "Not everything was renamed: {{done}} of {{total}} records, then the connection was lost. Repeat the rename with the same name to update the rest.",
     "renameError": "Failed to rename the building. Nothing was changed — please try again.",
-    "renameTooMany": "The building has more than {{max}} rooms and cannot be renamed as a whole. Nothing was changed."
+    "renameTooMany": "The building has more than {{max}} rooms and cannot be renamed as a whole. Nothing was changed.",
+    "newLocation": "+ New location"
   },
   "dailyReport": {
     "title": "Daily Report",

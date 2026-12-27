@@ -1340,6 +1340,12 @@ class StorageService {
     return this.add<LocationItem>(STORAGE_KEYS.LOCATIONS, location as LocationItem);
   }
 
+  // Новое помещение или уже существующее с тем же зданием и номером (без учёта регистра)
+  async findOrAddLocation(building: string, room: string): Promise<LocationItem> {
+    const existing = locations.find(l => isSameText(l.building, building) && isSameText(l.room, room));
+    return existing || this.addLocation({ building: building.trim(), room: room.trim() });
+  }
+
   async updateLocation(
     id: string,
     updates: Partial<{ building: string; room: string }>

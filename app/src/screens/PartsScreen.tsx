@@ -22,6 +22,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { ensureImmersiveMode } from '../utils/useImmersiveMode';
 import { Part, PrinterModel, InventoryLocation, BrandItem } from '../models/types';
 import BrandSelector from '../components/BrandSelector';
+import NewLocationButton from '../components/NewLocationButton';
 
 type ScreenMode = 'list' | 'add' | 'edit';
 
@@ -517,6 +518,14 @@ export default function PartsScreen({ initialPartId }: { initialPartId?: string 
               <TouchableWithoutFeedback onPress={() => {}}>
                 <View style={styles.modalContent}>
                   <Text style={[styles.modalTitle, webModalTitle]}>{t('parts.selectLocationModalTitle')}</Text>
+                  <NewLocationButton
+                    onCreated={loc => {
+                      setLocations(prev => prev.some(l => l.building === loc.building && l.room === loc.room) ? prev : [...prev, loc]);
+                      setSelectedLocation(loc);
+                      setShowLocationPicker(false);
+                      ensureImmersiveMode();
+                    }}
+                  />
                   <ScrollView style={{ maxHeight: 300 }}>
                     {locations.length === 0 ? (
                       <Text style={styles.modalEmptyText}>{t('parts.noLocationsAvailable')}</Text>

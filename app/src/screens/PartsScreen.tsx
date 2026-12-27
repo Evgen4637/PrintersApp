@@ -16,6 +16,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useAndroidBack } from '../utils/useAndroidBack';
+import { webFormCard } from '../utils/webDialogs';
 import storage from '../services/storage';
 import { Ionicons } from '@expo/vector-icons';
 import { ensureImmersiveMode } from '../utils/useImmersiveMode';
@@ -377,7 +378,7 @@ export default function PartsScreen({ initialPartId }: { initialPartId?: string 
   if (mode === 'add' || mode === 'edit') {
     return (
       <KeyboardAvoidingView 
-        style={[styles.container, { paddingTop: insets.top }]}
+        style={[styles.container, { paddingTop: insets.top }, webFormCard]}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <ScrollView style={styles.formScroll} keyboardShouldPersistTaps="handled">

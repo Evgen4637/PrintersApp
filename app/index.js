@@ -1,5 +1,6 @@
 import './src/utils/productionConsole';
 import './src/utils/installWebAlert';
+import './src/utils/webDialogs';
 import { registerRootComponent } from 'expo';
 
 import App from './App';

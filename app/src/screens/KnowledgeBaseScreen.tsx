@@ -19,6 +19,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { ensureImmersiveMode } from '../utils/useImmersiveMode';
 import { KnowledgeBaseEntry, Part, PrinterModel, BrandItem } from '../models/types';
 import BrandSelector from '../components/BrandSelector';
+import { webFormCard } from '../utils/webDialogs';
 
 type ScreenMode = 'list' | 'add' | 'edit';
 type PartEditorMode = 'none' | 'add' | 'edit';
@@ -823,7 +824,7 @@ export default function KnowledgeBaseScreen() {
           style={styles.container}
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
-          <ScrollView style={styles.formScroll} keyboardShouldPersistTaps="handled">
+          <ScrollView style={[styles.formScroll, webFormCard]} keyboardShouldPersistTaps="handled">
             <View style={styles.header}>
               <Text style={styles.headerTitle}>{mode === 'add' ? t('kb.addTitle') : t('kb.editTitle')}</Text>
             </View>

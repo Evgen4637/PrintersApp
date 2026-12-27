@@ -61,6 +61,18 @@ export class PartQuantityOfflineError extends PartsCommitError {
 export const isPartQuantityOfflineError = (error: unknown): error is PartQuantityOfflineError =>
   error instanceof PartQuantityOfflineError;
 
+// Переименование здания не выполнено (partial — изменено done из total записей, в остальных случаях ничего не изменено)
+export class BuildingRenameError extends Error {
+  constructor(
+    public reason: 'exists' | 'offline' | 'partial' | 'tooMany' | 'failed',
+    public done = 0,
+    public total = 0
+  ) {
+    super(`Building rename: ${reason}`);
+    this.name = 'BuildingRenameError';
+  }
+}
+
 export const isPartsCommitError = (error: unknown): error is PartsCommitError =>
   error instanceof PartsCommitError;
 
@@ -78,6 +90,18 @@ const isNetworkError = (error: any): boolean => {
   const message = String(error?.message || '');
   return code === 'unavailable' || code === 'deadline-exceeded' || /offline|network/i.test(message);
 };
+
+// Firestore допускает не больше 500 записей в одной транзакции
+export const MAX_TRANSACTION_WRITES = 500;
+
+// Сколько ждать ответа сервера, прежде чем сообщить об отсутствии связи
+const SERVER_READ_TIMEOUT_MS = 7000;
+
+const withServerTimeout = <T>(promise: Promise<T>): Promise<T> =>
+  new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('network timeout')), SERVER_READ_TIMEOUT_MS);
+    promise.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
 
 const STORAGE_KEYS = {
   PRINTERS: 'printers',
@@ -1321,6 +1345,92 @@ class StorageService {
     updates: Partial<{ building: string; room: string }>
   ): Promise<LocationItem | null> {
     return this.update<LocationItem>(STORAGE_KEYS.LOCATIONS, id, updates);
+  }
+
+  // Переименование здания: все его помещения и привязанные к ним детали и принтеры (включая архивные).
+  // До 500 записей — одна транзакция. Если больше — сначала детали и принтеры частями, затем все помещения
+  // одной последней транзакцией: при обрыве связи здание целиком остаётся в списке под старым названием,
+  // и повтор с тем же новым названием обновит оставшиеся записи.
+  async renameBuilding(oldName: string, newName: string): Promise<{ rooms: number; parts: number; printers: number }> {
+    return this.enqueueWrite(() => this._renameBuilding(oldName.trim(), newName.trim()));
+  }
+
+  private async _renameBuilding(
+    oldName: string,
+    newName: string
+  ): Promise<{ rooms: number; parts: number; printers: number }> {
+    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.onLine === false) {
+      throw new BuildingRenameError('offline');
+    }
+    await assertWorkspaceReady();
+
+    const same = (value: unknown) => String(value ?? '').trim() === oldName;
+    // Список берём с сервера: в кэше могло не быть записей, добавленных с другого устройства
+    let snaps;
+    try {
+      snaps = await withServerTimeout(Promise.all([
+        getDocsFromServer(getWorkspaceCollectionRef(STORAGE_KEYS.PARTS)),
+        getDocsFromServer(getWorkspaceCollectionRef(STORAGE_KEYS.PRINTERS)),
+        getDocsFromServer(getWorkspaceCollectionRef(STORAGE_KEYS.LOCATIONS)),
+      ]));
+    } catch (error) {
+      console.error('[storage.ts:_renameBuilding] Error reading from server:', error);
+      throw new BuildingRenameError(isNetworkError(error) ? 'offline' : 'failed');
+    }
+    const [partsSnap, printersSnap, locationsSnap] = snaps;
+
+    const nameTaken = locationsSnap.docs.some(d => {
+      const building = String(d.data().building ?? '').trim();
+      return building !== oldName && building.toLowerCase() === newName.toLowerCase();
+    });
+    if (nameTaken) throw new BuildingRenameError('exists');
+
+    const partRefs = partsSnap.docs.filter(d => same(d.data().location?.building)).map(d => d.ref);
+    const printerRefs = printersSnap.docs.filter(d => same(d.data().location?.building)).map(d => d.ref);
+    const roomRefs = locationsSnap.docs.filter(d => same(d.data().building)).map(d => d.ref);
+    if (roomRefs.length > MAX_TRANSACTION_WRITES) throw new BuildingRenameError('tooMany');
+
+    const linked = [...partRefs, ...printerRefs].map(ref => ({ ref, field: 'location.building' }));
+    const rooms = roomRefs.map(ref => ({ ref, field: 'building' }));
+    const total = linked.length + rooms.length;
+    const chunks: (typeof linked)[] = [];
+    if (total <= MAX_TRANSACTION_WRITES) {
+      chunks.push([...linked, ...rooms]);
+    } else {
+      for (let start = 0; start < linked.length; start += MAX_TRANSACTION_WRITES) {
+        chunks.push(linked.slice(start, start + MAX_TRANSACTION_WRITES));
+      }
+      chunks.push(rooms);
+    }
+
+    let done = 0;
+    for (const chunk of chunks) {
+      try {
+        await runTransaction(db, async (transaction: Transaction) => {
+          const docs = await Promise.all(chunk.map(target => transaction.get(target.ref)));
+          const now = new Date().toISOString();
+          docs.forEach((snap, i) => {
+            // Запись успели удалить или перенести в другое здание — не трогаем
+            if (!snap.exists() || !same(snap.get(chunk[i].field))) return;
+            transaction.update(snap.ref, { [chunk[i].field]: newName, updatedAt: now });
+          });
+        });
+      } catch (error) {
+        console.error('[storage.ts:_renameBuilding] Transaction failed:', error);
+        if (done > 0) throw new BuildingRenameError('partial', done, total);
+        throw new BuildingRenameError(isNetworkError(error) ? 'offline' : 'failed');
+      }
+      done += chunk.length;
+    }
+
+    // Обновляем локальный кэш сразу, не дожидаясь onSnapshot
+    const partIds = new Set(partRefs.map(r => r.id));
+    const printerIds = new Set(printerRefs.map(r => r.id));
+    const roomIds = new Set(roomRefs.map(r => r.id));
+    parts = parts.map(p => (partIds.has(p.id) && same(p.location?.building) ? { ...p, location: { ...p.location, building: newName } } : p));
+    printers = printers.map(p => (printerIds.has(p.id) && p.location && same(p.location.building) ? { ...p, location: { ...p.location, building: newName } } : p));
+    locations = locations.map(l => (roomIds.has(l.id) && same(l.building) ? { ...l, building: newName } : l));
+    return { rooms: roomRefs.length, parts: partRefs.length, printers: printerRefs.length };
   }
 
   async deleteLocation(id: string): Promise<boolean> {

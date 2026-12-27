@@ -362,7 +362,18 @@
     "noBuilding": "No building",
     "deleteError": "Failed to delete location",
     "checkUsageError": "Failed to check location usage",
-    "saveError": "Failed to save location"
+    "saveError": "Failed to save location",
+    "selectBuilding": "Select building",
+    "searchBuilding": "Search buildings...",
+    "newBuilding": "+ New building",
+    "renameTitle": "Rename building",
+    "renameHint": "The new name will be applied to all rooms of the building and to the parts and printers in them.",
+    "renameSuccess": "Building renamed. Rooms: {{rooms}}, parts: {{parts}}, printers: {{printers}}.",
+    "renameExists": "Building \"{{name}}\" already exists. Choose another name.",
+    "renameOffline": "No connection to the server. The building was not renamed — try again when you are back online.",
+    "renamePartial": "Not everything was renamed: {{done}} of {{total}} records, then the connection was lost. Repeat the rename with the same name to update the rest.",
+    "renameError": "Failed to rename the building. Nothing was changed — please try again.",
+    "renameTooMany": "The building has more than {{max}} rooms and cannot be renamed as a whole. Nothing was changed."
   },
   "dailyReport": {
     "title": "Daily Report",

@@ -15,7 +15,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useAndroidBack } from '../utils/useAndroidBack';
 import { webFormCard } from '../utils/webDialogs';
-import storage, { LocationItem } from '../services/storage';
+import storage, { LocationItem, BuildingRenameError, MAX_TRANSACTION_WRITES } from '../services/storage';
+import BuildingSelector from '../components/BuildingSelector';
+import FormDialog from '../components/FormDialog';
 import { Ionicons } from '@expo/vector-icons';
 import { Part } from '../models/types';
 
@@ -34,6 +36,11 @@ export default function LocationsScreen() {
   // Form state
   const [building, setBuilding] = useState('');
   const [room, setRoom] = useState('');
+
+  // Переименование здания
+  const [renamingBuilding, setRenamingBuilding] = useState<string | null>(null);
+  const [newBuildingName, setNewBuildingName] = useState('');
+  const [renameInProgress, setRenameInProgress] = useState(false);
 
   useEffect(() => {
     loadLocations();
@@ -210,6 +217,39 @@ export default function LocationsScreen() {
     }
   };
 
+  const handleRenameBuilding = async () => {
+    if (renamingBuilding === null || renameInProgress) return;
+    const name = newBuildingName.trim();
+    if (!name) {
+      Alert.alert(t('common.error'), t('locations.enterBuildingError'));
+      return;
+    }
+    if (name === renamingBuilding) {
+      setRenamingBuilding(null);
+      return;
+    }
+    setRenameInProgress(true);
+    try {
+      const result = await storage.renameBuilding(renamingBuilding, name);
+      setExpandedBuildings(prev => ({ ...prev, [name]: !!prev[renamingBuilding] }));
+      setRenamingBuilding(null);
+      await loadLocations();
+      Alert.alert(t('common.success'), t('locations.renameSuccess', { ...result }));
+    } catch (error) {
+      const renameError = error instanceof BuildingRenameError ? error : new BuildingRenameError('failed');
+      const messages = {
+        exists: t('locations.renameExists', { name }),
+        offline: t('locations.renameOffline'),
+        partial: t('locations.renamePartial', { done: renameError.done, total: renameError.total }),
+        tooMany: t('locations.renameTooMany', { max: MAX_TRANSACTION_WRITES }),
+        failed: t('locations.renameError'),
+      };
+      Alert.alert(t('common.error'), messages[renameError.reason]);
+    } finally {
+      setRenameInProgress(false);
+    }
+  };
+
   const handleCancel = () => {
     setMode('list');
     resetForm();
@@ -282,14 +322,7 @@ export default function LocationsScreen() {
         <View style={styles.form}>
           <View style={styles.formGroup}>
             <Text style={styles.label}>{t('locations.buildingLabel')}</Text>
-            <TextInput
-              style={styles.input}
-              value={building}
-              onChangeText={setBuilding}
-              placeholder={t('locations.buildingPlaceholder')}
-              placeholderTextColor="#999999"
-              autoCapitalize="none"
-            />
+            <BuildingSelector value={building} onChange={setBuilding} />
           </View>
 
           <View style={styles.formGroup}>
@@ -383,6 +416,17 @@ export default function LocationsScreen() {
                 </Text>
               </View>
               <View style={styles.sectionRightRow}>
+                {section.building ? (
+                  <TouchableOpacity
+                    style={styles.renameButton}
+                    onPress={() => {
+                      setNewBuildingName(section.building);
+                      setRenamingBuilding(section.building);
+                    }}
+                  >
+                    <Text style={styles.editButtonText}>✏️</Text>
+                  </TouchableOpacity>
+                ) : null}
                 <View style={styles.sectionBadge}>
                   <Text style={styles.sectionBadgeText}>{section.totalCount}</Text>
                 </View>
@@ -424,6 +468,39 @@ export default function LocationsScreen() {
           <Text style={styles.fabText}>+</Text>
         </TouchableOpacity>
       )}
+
+      <FormDialog
+        visible={renamingBuilding !== null}
+        title={t('locations.renameTitle')}
+        onClose={() => { if (!renameInProgress) setRenamingBuilding(null); }}
+      >
+        <TextInput
+          style={styles.input}
+          value={newBuildingName}
+          onChangeText={setNewBuildingName}
+          placeholder={t('locations.buildingPlaceholder')}
+          placeholderTextColor="#999999"
+          autoCapitalize="none"
+          editable={!renameInProgress}
+        />
+        <Text style={styles.renameHint}>{t('locations.renameHint')}</Text>
+        <View style={styles.buttonRow}>
+          <TouchableOpacity
+            style={[styles.button, styles.cancelButton]}
+            onPress={() => setRenamingBuilding(null)}
+            disabled={renameInProgress}
+          >
+            <Text style={styles.cancelButtonText}>{t('common.cancel')}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.button, styles.saveButton]}
+            onPress={handleRenameBuilding}
+            disabled={renameInProgress}
+          >
+            <Text style={styles.saveButtonText}>{renameInProgress ? t('common.saving') : t('common.save')}</Text>
+          </TouchableOpacity>
+        </View>
+      </FormDialog>
     </View>
   );
 }
@@ -497,6 +574,16 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
     color: '#333',
+  },
+  renameButton: {
+    paddingHorizontal: 10,
+    paddingVertical: 2,
+    marginRight: 6,
+  },
+  renameHint: {
+    fontSize: 13,
+    color: '#666',
+    marginTop: 10,
   },
   sectionBadge: {
     backgroundColor: 'white',

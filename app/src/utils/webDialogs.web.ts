@@ -15,7 +15,8 @@ export const webFormCard: ViewStyle = {
   marginVertical: 'auto',
   alignSelf: 'center',
   borderRadius: RADIUS,
-  overflow: 'hidden',
+  // auto (в типах RN его нет): форма без своего ScrollView прокручивается в низком окне
+  overflow: 'auto' as ViewStyle['overflow'],
   // Отступ над заголовком в цвет шапки: на телефоне его даёт системная строка состояния
   borderTopWidth: 16,
   borderTopColor: '#007AFF',
@@ -24,6 +25,9 @@ export const webFormCard: ViewStyle = {
   shadowOpacity: 0.15,
   shadowRadius: 10,
 };
+
+// Заголовок окна, у которого на телефоне нет отступа сверху
+export const webModalTitle: ViewStyle = { paddingTop: 20 };
 
 // Все <Modal>: первый элемент внутри окна — затемнение, последний элемент в нём — само окно,
 // остальные — невидимая область для закрытия по нажатию мимо окна.

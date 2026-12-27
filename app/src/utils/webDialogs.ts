@@ -2,3 +2,4 @@
 import type { ViewStyle } from 'react-native';
 
 export const webFormCard: ViewStyle | undefined = undefined;
+export const webModalTitle: ViewStyle | undefined = undefined;

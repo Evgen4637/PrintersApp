@@ -16,7 +16,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useAndroidBack } from '../utils/useAndroidBack';
-import { webFormCard } from '../utils/webDialogs';
+import { webFormCard, webModalTitle } from '../utils/webDialogs';
 import storage from '../services/storage';
 import { Ionicons } from '@expo/vector-icons';
 import { ensureImmersiveMode } from '../utils/useImmersiveMode';
@@ -516,7 +516,7 @@ export default function PartsScreen({ initialPartId }: { initialPartId?: string 
             <View style={styles.modalOverlay}>
               <TouchableWithoutFeedback onPress={() => {}}>
                 <View style={styles.modalContent}>
-                  <Text style={styles.modalTitle}>{t('parts.selectLocationModalTitle')}</Text>
+                  <Text style={[styles.modalTitle, webModalTitle]}>{t('parts.selectLocationModalTitle')}</Text>
                   <ScrollView style={{ maxHeight: 300 }}>
                     {locations.length === 0 ? (
                       <Text style={styles.modalEmptyText}>{t('parts.noLocationsAvailable')}</Text>
@@ -598,7 +598,7 @@ export default function PartsScreen({ initialPartId }: { initialPartId?: string 
             <View style={styles.modalOverlay}>
               <TouchableWithoutFeedback onPress={() => {}}>
                 <View style={styles.modalContent}>
-                  <Text style={styles.modalTitle}>
+                  <Text style={[styles.modalTitle, webModalTitle]}>
                     {selectedBrand
                       ? t('parts.selectCompatibleModelsTitle', { brand: selectedBrand })
                       : t('parts.selectCompatibleModelsDefault')}
@@ -808,7 +808,7 @@ export default function PartsScreen({ initialPartId }: { initialPartId?: string 
           <View style={styles.modalOverlay}>
             <TouchableWithoutFeedback onPress={() => {}}>
               <View style={styles.modalContent}>
-                <Text style={styles.modalTitle}>{t('parts.selectLocationModalTitle')}</Text>
+                <Text style={[styles.modalTitle, webModalTitle]}>{t('parts.selectLocationModalTitle')}</Text>
                 <ScrollView style={{ maxHeight: 300 }}>
                   {locations.length === 0 ? (
                     <Text style={styles.modalEmptyText}>{t('parts.noLocationsAvailable')}</Text>
@@ -890,7 +890,7 @@ export default function PartsScreen({ initialPartId }: { initialPartId?: string 
           <View style={styles.modalOverlay}>
             <TouchableWithoutFeedback onPress={() => {}}>
               <View style={styles.modalContent}>
-                <Text style={styles.modalTitle}>
+                <Text style={[styles.modalTitle, webModalTitle]}>
                   {selectedBrand
                     ? t('parts.selectCompatibleModelsTitle', { brand: selectedBrand })
                     : t('parts.selectCompatibleModelsDefault')}

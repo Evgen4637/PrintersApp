@@ -18,7 +18,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useAndroidBack } from '../utils/useAndroidBack';
-import { webFormCard } from '../utils/webDialogs';
+import { webFormCard, webModalTitle } from '../utils/webDialogs';
 import storage, { isPartsCommitError } from '../services/storage';
 import { Ionicons } from '@expo/vector-icons';
 import { ensureImmersiveMode } from '../utils/useImmersiveMode';
@@ -780,7 +780,7 @@ export default function PrintersScreen({ initialPrinterId }: { initialPrinterId?
                 <TouchableWithoutFeedback onPress={() => {}}>
                   <View style={styles.modalContent}>
                     <ScrollView style={styles.modalScroll} keyboardShouldPersistTaps="handled">
-                      <Text style={styles.modalTitle}>{t('printers.selectRoom')}</Text>
+                      <Text style={[styles.modalTitle, webModalTitle]}>{t('printers.selectRoom')}</Text>
                       {locations.length === 0 ? (
                         <Text style={styles.modalEmptyText}>{t('printers.noRoomsAvailable')}</Text>
                       ) : (
@@ -1489,7 +1489,7 @@ export default function PrintersScreen({ initialPrinterId }: { initialPrinterId?
           <View style={styles.modalOverlay}>
             <TouchableWithoutFeedback onPress={() => {}}>
               <View style={styles.modalContent}>
-                <Text style={styles.modalTitle}>{t('printers.selectPartsModalTitle')}</Text>
+                <Text style={[styles.modalTitle, webModalTitle]}>{t('printers.selectPartsModalTitle')}</Text>
 
                 <TextInput
                   style={styles.input}

@@ -166,14 +166,14 @@
     "dailyReportSubtext": "Finish work day and export history",
     "lowStockTitle": "⚠️ Low stock parts",
     "stockRemaining": "Stock: {{count}} (min: {{min}})",
-    "recentPrintersTitle": "🖨️ New printers in registry",
-    "noLocation": "No location",
-    "details": "Details ➔",
     "dbRestored": "Database successfully restored. Please restart the app.",
     "leaveWorkspaceError": "Failed to leave workshop.",
     "exportDbError": "Failed to export database.",
     "importDbError": "Failed to import database.",
-    "exportDialogTitle": "Export database"
+    "exportDialogTitle": "Export database",
+    "fleetModelsTitle": "🖨️ Models in fleet",
+    "noBrand": "No brand",
+    "unknownModel": "Model not specified"
   },
   "printers": {
     "title": "Printers",

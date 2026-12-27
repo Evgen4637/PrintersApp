@@ -9,9 +9,41 @@ import { auth, db } from '../firebase';
 import storage from '../services/storage';
 import Constants from 'expo-constants';
 import { Ionicons } from '@expo/vector-icons';
-import { Printer, Part } from '../models/types';
+import { Printer, PrinterModel, Part } from '../models/types';
 
 const APP_VERSION = Constants.expoConfig?.version || '1.0.1';
+
+interface FleetBrand {
+  key: string;
+  brand: string;
+  count: number;
+  models: { key: string; name: string; count: number }[];
+}
+
+// Принтеры по брендам и моделям, по убыванию количества
+const groupFleet = (printers: Printer[], models: PrinterModel[]): FleetBrand[] => {
+  const byCount = (nameA: string, countA: number, nameB: string, countB: number) =>
+    countB - countA || nameA.localeCompare(nameB, 'ru');
+  const brandMap = new Map<string, FleetBrand>();
+  for (const printer of printers) {
+    const model = models.find(m => m.id === printer.modelId);
+    const brand = (printer.brand || model?.brand || '').trim();
+    const key = brand.toLowerCase();
+    let group = brandMap.get(key);
+    if (!group) {
+      group = { key, brand, count: 0, models: [] };
+      brandMap.set(key, group);
+    }
+    group.count++;
+    const modelKey = model ? model.id : '';
+    const item = group.models.find(m => m.key === modelKey);
+    if (item) item.count++;
+    else group.models.push({ key: modelKey, name: model?.name || '', count: 1 });
+  }
+  const groups = Array.from(brandMap.values());
+  groups.forEach(g => g.models.sort((a, b) => byCount(a.name, a.count, b.name, b.count)));
+  return groups.sort((a, b) => byCount(a.brand, a.count, b.brand, b.count));
+};
 
 interface DashboardProps {
   workspaceId?: string | null;
@@ -32,25 +64,26 @@ export default function DashboardScreen({ workspaceId, onLeaveWorkspace, onNavig
   const [partsCount, setPartsCount] = useState(0);
   const [activeNotesCount, setActiveNotesCount] = useState(0);
   const [lowStockParts, setLowStockParts] = useState<Part[]>([]);
-  const [recentPrinters, setRecentPrinters] = useState<Printer[]>([]);
+  const [fleet, setFleet] = useState<FleetBrand[]>([]);
+  const [expandedBrands, setExpandedBrands] = useState<Record<string, boolean>>({});
 
   const loadDashboardData = useCallback(async () => {
     try {
-      const [printers, parts, notes] = await Promise.all([
+      const [printers, parts, notes, models] = await Promise.all([
         storage.getPrinters(),
         storage.getParts(),
         storage.getNotes(),
+        storage.getModels(),
       ]);
       setPrintersCount(printers.length);
       setPartsCount(parts.reduce((sum, p) => sum + p.quantity, 0));
       setActiveNotesCount(notes.filter(n => !n.completed).length);
       
-      // Отбираем комплектующие с низким остатком
+      // Все комплектующие с низким остатком, сначала самые малые остатки
       const lowStock = parts.filter(p => p.quantity <= (p.minQuantity || 2));
-      setLowStockParts(lowStock.slice(0, 3));
+      setLowStockParts(lowStock.sort((a, b) => a.quantity - b.quantity || a.partNumber.localeCompare(b.partNumber)));
       
-      // Показываем последние 3 добавленных принтера
-      setRecentPrinters(printers.slice(-3).reverse());
+      setFleet(groupFleet(printers, models));
     } catch (error) {
       console.error('Ошибка загрузки данных дашборда:', error);
     } finally {
@@ -230,42 +263,55 @@ export default function DashboardScreen({ workspaceId, onLeaveWorkspace, onNavig
       {lowStockParts.length > 0 && (
         <View style={styles.widgetCard}>
           <Text style={[styles.widgetTitle, { color: '#D32F2F' }]}>{t('dashboard.lowStockTitle')}</Text>
-          {lowStockParts.map(part => (
-            <TouchableOpacity 
-              key={part.id} 
-              style={styles.widgetItem}
-              onPress={() => onNavigate('Parts', { partId: part.id })}
-            >
-              <View>
-                <Text style={styles.widgetItemName}>{part.partNumber}</Text>
-                <Text style={styles.widgetItemDesc} numberOfLines={1}>{part.description}</Text>
-              </View>
-              <Text style={styles.widgetItemAlert}>
-                {t('dashboard.stockRemaining', { count: part.quantity, min: part.minQuantity || 2 })}
-              </Text>
-            </TouchableOpacity>
-          ))}
+          <ScrollView style={styles.widgetScroll} nestedScrollEnabled={true}>
+            {lowStockParts.map(part => (
+              <TouchableOpacity 
+                key={part.id} 
+                style={styles.widgetItem}
+                onPress={() => onNavigate('Parts', { partId: part.id })}
+              >
+                <View>
+                  <Text style={styles.widgetItemName}>{part.partNumber}</Text>
+                  <Text style={styles.widgetItemDesc} numberOfLines={1}>{part.description}</Text>
+                </View>
+                <Text style={styles.widgetItemAlert}>
+                  {t('dashboard.stockRemaining', { count: part.quantity, min: part.minQuantity || 2 })}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
         </View>
       )}
 
-      {/* Виджет: Недавние принтеры */}
-      {recentPrinters.length > 0 && (
+      {/* Виджет: Модели в парке (без архивных принтеров) */}
+      {fleet.length > 0 && (
         <View style={styles.widgetCard}>
-          <Text style={styles.widgetTitle}>{t('dashboard.recentPrintersTitle')}</Text>
-          {recentPrinters.map(printer => (
-            <TouchableOpacity 
-              key={printer.id} 
-              style={styles.widgetItem}
-              onPress={() => onNavigate('Printers', { printerId: printer.id })}
-            >
-              <View>
-                <Text style={styles.widgetItemName}>{printer.name}</Text>
-                <Text style={styles.widgetItemDesc}>
-                  {printer.location ? `${printer.location.building}, ${printer.location.room}` : t('dashboard.noLocation')}
-                </Text>
-              </View>
-              <Text style={styles.widgetItemDetails}>{t('dashboard.details')}</Text>
-            </TouchableOpacity>
+          <Text style={styles.widgetTitle}>{t('dashboard.fleetModelsTitle')}</Text>
+          {fleet.map(group => (
+            <View key={group.key || 'no-brand'}>
+              <TouchableOpacity
+                style={styles.widgetItem}
+                onPress={() => setExpandedBrands(prev => ({ ...prev, [group.key]: !prev[group.key] }))}
+              >
+                <Text style={[styles.widgetItemName, styles.fleetName]}>{group.brand || t('dashboard.noBrand')}</Text>
+                <View style={styles.fleetCountRow}>
+                  <Text style={styles.widgetItemDetails}>{group.count} {t('common.pcs')}</Text>
+                  <Ionicons
+                    name={expandedBrands[group.key] ? 'chevron-up' : 'chevron-down'}
+                    size={16}
+                    color="#666"
+                    style={{ marginLeft: 6 }}
+                  />
+                </View>
+              </TouchableOpacity>
+              {expandedBrands[group.key] &&
+                group.models.map(model => (
+                  <View key={model.key || 'no-model'} style={[styles.widgetItem, styles.fleetModelRow]}>
+                    <Text style={styles.fleetModelName}>{model.name || t('dashboard.unknownModel')}</Text>
+                    <Text style={styles.fleetModelCount}>{model.count} {t('common.pcs')}</Text>
+                  </View>
+                ))}
+            </View>
           ))}
         </View>
       )}
@@ -470,6 +516,31 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderBottomWidth: 1,
     borderBottomColor: '#f0f0f0',
+  },
+  widgetScroll: {
+    maxHeight: 300,
+  },
+  fleetName: {
+    flex: 1,
+    marginRight: 8,
+  },
+  fleetCountRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  fleetModelRow: {
+    paddingLeft: 14,
+    paddingRight: 22,
+  },
+  fleetModelName: {
+    flex: 1,
+    marginRight: 8,
+    fontSize: 13,
+    color: '#333',
+  },
+  fleetModelCount: {
+    fontSize: 12,
+    color: '#666',
   },
   widgetItemName: {
     fontSize: 13,

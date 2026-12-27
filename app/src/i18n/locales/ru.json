@@ -166,14 +166,14 @@
     "dailyReportSubtext": "Завершить рабочий день и выгрузить историю",
     "lowStockTitle": "⚠️ Критические остатки деталей",
     "stockRemaining": "Остаток: {{count}} (мин: {{min}})",
-    "recentPrintersTitle": "🖨️ Новые принтеры в реестре",
-    "noLocation": "Без локации",
-    "details": "Подробнее ➔",
     "dbRestored": "База данных успешно восстановлена. Перезапустите приложение.",
     "leaveWorkspaceError": "Не удалось выйти из мастерской.",
     "exportDbError": "Не удалось экспортировать базу данных.",
     "importDbError": "Не удалось импортировать базу данных.",
-    "exportDialogTitle": "Экспорт базы данных"
+    "exportDialogTitle": "Экспорт базы данных",
+    "fleetModelsTitle": "🖨️ Модели в парке",
+    "noBrand": "Без бренда",
+    "unknownModel": "Модель не указана"
   },
   "printers": {
     "title": "Принтеры",
